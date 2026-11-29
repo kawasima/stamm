@@ -20,7 +20,7 @@ import { makeCodec } from "../db/codec.js";
 import { appendActivity } from "../timeline.js";
 import { recordEstimationChange, recordScheduleChange, recordStatusChange } from "../issue-events.js";
 import { notifyIssueEvent } from "../notifications.js";
-import { assertCanWrite, isGlobalAdmin, isMember, roleIdsOf, assertAssignable } from "../permissions.js";
+import { assertCanWrite, assertNotMirrored, isGlobalAdmin, isMember, roleIdsOf, assertAssignable } from "../permissions.js";
 import { asMissing, assertCanReadIssue, assertCanWriteIssue, issueVisible, readableIssueIds } from "../issue-visibility.js";
 import { createdAt, issueMatches, updatedAt } from "../issue-filter.js";
 import { listPage, nullsLast, text } from "../listing.js";
@@ -291,6 +291,8 @@ export function issueBehaviors(ctx: Ctx): Pick<Behaviors, IssueMethods> {
 
     transitionIssueStatus: async ({ actorId, issueId, toStatusId, expectedStatusId }) => {
       const issue = await seenOrNotFound(actorId, await loadIssue(issueId));
+      // The workflow decides who may make a transition, so it is not a permission; a mirror refuses it all the same.
+      await assertNotMirrored(ctx, issue.projectId);
       const fromStatusId = issue.statusId;
       if (expectedStatusId !== undefined && expectedStatusId !== fromStatusId) {
         throw new ConflictError(`Issue ${issueId} is in status ${fromStatusId}, not the expected ${expectedStatusId}`);

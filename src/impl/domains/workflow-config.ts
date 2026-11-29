@@ -4,7 +4,7 @@ import type { Behaviors } from "../../mcp/behaviors.js";
 import type { Ctx } from "../ctx.js";
 import { NotFoundError } from "../errors.js";
 import { makeCodec } from "../db/codec.js";
-import { assertCanReadProject, assertGlobalAdmin } from "../permissions.js";
+import { assertCanReadProject, assertGlobalAdmin, assertNotMirrored } from "../permissions.js";
 import { TRANSITION_ROLES, writeList } from "../id-lists.js";
 import { withRoles } from "../workflow.js";
 import { inTransaction } from "../tx.js";
@@ -31,6 +31,7 @@ export function workflowConfigBehaviors(ctx: Ctx): Pick<Behaviors, WorkflowConfi
 
     setWorkflowTransitions: async ({ actorId, projectId, issueTypeId, transitions }) => {
       await assertGlobalAdmin(ctx, actorId);
+      await assertNotMirrored(ctx, projectId);
       const created: WorkflowTransitionT[] = [];
       await inTransaction(db, async (trx) => {
         await trx
@@ -71,6 +72,7 @@ export function workflowConfigBehaviors(ctx: Ctx): Pick<Behaviors, WorkflowConfi
 
     setDefaultStatus: async ({ actorId, projectId, issueTypeId, statusId }) => {
       await assertGlobalAdmin(ctx, actorId);
+      await assertNotMirrored(ctx, projectId);
       const existing = await db
         .selectFrom("default_status_settings")
         .select("id")

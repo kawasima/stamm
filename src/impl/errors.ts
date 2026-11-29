@@ -19,6 +19,17 @@ export class ForbiddenError extends DomainError {
   }
 }
 
+/**
+ * A write to a project that is a copy of one in another issue tracker. Nobody
+ * may make it, whatever their rights: the change belongs in the other system.
+ */
+export class MirrorReadOnlyError extends ForbiddenError {
+  constructor(identifier: string, sourceUrl: string) {
+    super(`Project ${identifier} mirrors ${sourceUrl}; change it there`);
+    this.name = "MirrorReadOnlyError";
+  }
+}
+
 export class ConflictError extends DomainError {
   constructor(message: string) {
     super(message);

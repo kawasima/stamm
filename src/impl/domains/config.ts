@@ -16,7 +16,7 @@ import { ConflictError, ForbiddenError, NotFoundError } from "../errors.js";
 import { assertNotHeldAsValue } from "./custom-field.js";
 import { makeCodec, type CodecOptions } from "../db/codec.js";
 import { contains, listPage, text, type Dir, type SortKey } from "../listing.js";
-import { assertCanReadProject, assertGlobalAdmin, assertNotLastAdmin, canReadProject, isGlobalAdmin, projectUser } from "../permissions.js";
+import { assertCanReadProject, assertGlobalAdmin, assertNotLastAdmin, assertNotMirrored, canReadProject, isGlobalAdmin, projectUser } from "../permissions.js";
 
 interface Paginated<T> {
   items: T[];
@@ -82,6 +82,7 @@ function makeCrud<S extends z.ZodTypeAny>(ctx: Ctx, def: CrudDef<S>) {
 
   const create = async (args: Record<string, unknown>): Promise<R> => {
     await guardWrite(ctx, args);
+    if (def.projectScoped) await assertNotMirrored(ctx, args.projectId as string);
     const { actorId: _actor, ...fields } = args;
     const entity = def.schema.parse({ id: ctx.genId(), ...fields }) as R;
     await db.insertInto(def.table).values(codec.encode(entity)).execute();
@@ -114,6 +115,7 @@ function makeCrud<S extends z.ZodTypeAny>(ctx: Ctx, def: CrudDef<S>) {
     const id = args[def.idArg] as string;
     const row = await db.selectFrom(def.table).selectAll().where("id", "=", id).executeTakeFirst();
     if (!row) throw new NotFoundError(def.entityName, id);
+    if (def.projectScoped) await assertNotMirrored(ctx, row.project_id as string);
     const current = codec.decode(row) as Record<string, unknown>;
     const patch: Record<string, unknown> = {};
     for (const [k, v] of Object.entries(args)) {
@@ -128,6 +130,10 @@ function makeCrud<S extends z.ZodTypeAny>(ctx: Ctx, def: CrudDef<S>) {
   const remove = async (args: Record<string, unknown>): Promise<void> => {
     await guardWrite(ctx, args);
     const id = args[def.idArg] as string;
+    if (def.projectScoped) {
+      const row = await db.selectFrom(def.table).select("project_id").where("id", "=", id).executeTakeFirst();
+      if (row) await assertNotMirrored(ctx, row.project_id as string);
+    }
     await def.guardChange?.(id, undefined);
     const res = await db.deleteFrom(def.table).where("id", "=", id).executeTakeFirst();
     if (Number(res.numDeletedRows ?? 0) === 0) throw new NotFoundError(def.entityName, id);

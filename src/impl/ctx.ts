@@ -20,6 +20,11 @@ export interface Ctx {
   scope?: KeyScope;
   /** Write no notifications. For replaying history (imports), where nobody should be pinged. */
   silent?: boolean;
+  /**
+   * This caller is the sync: it may write into mirrored projects, which nobody
+   * else can. Set only in-process; no transport can ask for it.
+   */
+  sync?: boolean;
 }
 
 export interface CtxOptions {
@@ -27,6 +32,7 @@ export interface CtxOptions {
   genId?: () => string;
   scope?: KeyScope;
   silent?: boolean;
+  sync?: boolean;
 }
 
 export function makeCtx(db: Kysely<Database>, opts: CtxOptions = {}): Ctx {
@@ -36,5 +42,6 @@ export function makeCtx(db: Kysely<Database>, opts: CtxOptions = {}): Ctx {
     genId: opts.genId ?? (() => randomUUID()),
     ...(opts.scope ? { scope: opts.scope } : {}),
     ...(opts.silent ? { silent: true } : {}),
+    ...(opts.sync ? { sync: true } : {}),
   };
 }

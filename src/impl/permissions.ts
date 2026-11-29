@@ -1,6 +1,6 @@
 import { Role, type Permission, type User, type PublicUser } from "../schema/index.js";
 import type { Ctx } from "./ctx.js";
-import { ConflictError, ForbiddenError, NotFoundError, ValidationError } from "./errors.js";
+import { ConflictError, ForbiddenError, MirrorReadOnlyError, NotFoundError, ValidationError } from "./errors.js";
 import { makeCodec } from "./db/codec.js";
 
 const roleCodec = makeCodec(Role, { json: ["permissions"] });
@@ -113,13 +113,34 @@ export async function hasPermission(ctx: Ctx, projectId: string, userId: string,
   return roles.some((r) => r.permissions.includes(perm));
 }
 
-/** Gate a project-scoped write. Global admins bypass; otherwise a role must grant `perm`. */
+/**
+ * What a reader keeps for themselves in a project: how they look at it. It is not
+ * part of what a mirrored project copies, so it stays writable there.
+ */
+const OWN_TO_THE_READER: ReadonlySet<Permission> = new Set(["view.manage"]);
+
+/**
+ * Refuse a write to a mirrored project, for everyone but the sync. Call it after
+ * the caller is known to be able to read the project: the refusal names it.
+ */
+export async function assertNotMirrored(ctx: Ctx, projectId: string): Promise<void> {
+  if (ctx.sync) return;
+  const row = await ctx.db.selectFrom("project_mirrors as m").innerJoin("projects as p", "p.id", "m.project_id")
+    .select(["p.identifier as identifier", "m.source_url as sourceUrl"]).where("m.project_id", "=", projectId).executeTakeFirst();
+  if (row) throw new MirrorReadOnlyError(row.identifier, row.sourceUrl);
+}
+
+/**
+ * Gate a project-scoped write. Global admins bypass the role check; otherwise a role
+ * must grant `perm`. A mirrored project then refuses everyone but the sync.
+ */
 export async function assertCanWrite(ctx: Ctx, projectId: string, userId: string, perm: Permission): Promise<void> {
   if (!(await hasPermission(ctx, projectId, userId, perm))) {
     // A project the user can't read is missing, whatever they try to do in it.
     await assertCanReadProject(ctx, projectId, userId);
     throw new ForbiddenError(`User ${userId} lacks permission '${perm}' in project ${projectId}`);
   }
+  if (!OWN_TO_THE_READER.has(perm)) await assertNotMirrored(ctx, projectId);
 }
 
 /** Gate a global (project-less) write such as config CRUD or project creation. */
