@@ -41,6 +41,12 @@ project's own settings, and each reader's own views and board order.
 context that only an in-process caller can set, like `silent`. No transport can ask
 for it, so the sync user's key opens nothing.
 
+**In a mirror the sync is not held to roles or to the workflow.** Both say what
+people may do here, and nobody does anything here. The actor of a copied write says
+who did it over there. Were the sync held to them, a role edited later, or a status
+added after the workflow was written, would stop every run, and the workflow of a
+mirror is itself read-only. Outside a mirror the sync is an ordinary caller.
+
 **stamm records what a copy stands for**, in rows with foreign keys
 ([0008](0008-the-database-guards-references.md)): the issue and the comment over
 there, who is who, and each run of the sync with the cursor it reached. The cursor
@@ -72,14 +78,16 @@ other system calls it closed, and to-do otherwise.
 - A project that already has issues cannot become a mirror, and a mirror cannot yet be
   turned back into an ordinary project. Cutting over from the other system to stamm
   needs that, and is not built.
-- Nothing is deleted. An issue deleted over there stays here, since a run sees only
-  what changed. Attachments' contents and logged time are not copied.
+- No issue or comment is deleted. One deleted over there stays here, since a run sees
+  only what changed. What is taken off an issue over there is taken off here: labels,
+  assignees, milestone, dates, parent. An estimate is the exception, as nothing here
+  removes one. Attachments' contents and logged time are not copied.
 - A status the sync makes lands in the to-do or done category. One that means "in
   progress" has to be recategorized by an admin, once.
 - Statuses, issue types and priorities are the workspace's, so mirroring a tracker
   with its own adds to what every project can use.
 - The first run after `--map` is forgotten rewrites every text of that person with a
-  line naming them. `--dry-run` does the whole run in a transaction and rolls it
+  line naming them, and takes their assignments off. `--dry-run` does the whole run in a transaction and rolls it
   back, so its report is exact; run it first.
 - Projects made by `stamm-import-github` are converted by migration 0018. Who is who
   was never stored, so `--map` is given once more.

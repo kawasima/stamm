@@ -234,7 +234,86 @@ describe("a later run", () => {
   });
 });
 
+describe("what people may do here", () => {
+  it("does not hold the sync back: a status made since, a role that lost its permissions, an author who left", async () => {
+    const w = await world();
+    const TODO = { name: "To Do", closed: false };
+    await w.run([issue(1, { status: TODO })], [comment(1, 11, day(2), { author: "me" })], { userMap: { me: "member" } });
+    const first = (await w.list())[0]!;
+
+    // The workflow was last written before this status existed, and nobody can rewrite it in a mirror.
+    await w.b.createStatus({ actorId: w.A, name: "Review", category: "in_progress", sortOrder: 99 });
+    const reader = await w.b.createRole({ actorId: w.A, name: "Reader", permissions: [], issuesVisibility: "all" });
+    const projectId = (await w.project()).id;
+    for (const m of (await w.b.listProjectMembers({ actorId: w.A, projectId, pagination: { limit: 50 } })).items) {
+      await w.b.updateProjectMember({ actorId: w.A, projectId, userId: m.userId, roleIds: [reader.id] });
+    }
+    const second = await w.run([issue(1, { status: { name: "Review", closed: false }, updatedAt: day(4), title: "Renamed" }), issue(2, { author: "me" })], [comment(1, 12, day(3), { author: "me" })]);
+    expect(second.report).toMatchObject({ created: 1, updated: 1, commentsCreated: 1 });
+    expect((await w.statusNames()).get((await w.list())[0]!.statusId)).toBe("Review");
+
+    // The comment's author is mapped to someone else now and has left the project.
+    const other = await w.b.createUser({ actorId: w.A, login: "other", email: "other@example.com", displayName: "Other" });
+    await w.b.setProjectVisibility({ actorId: w.A, projectId, visibility: "private" });
+    await w.b.removeProjectMember({ actorId: w.A, projectId, userId: w.seed.memberId });
+    const third = await w.run([], [comment(1, 11, day(2), { author: "me", body: "Edited", updatedAt: day(5) })], { userMap: { me: other.login } });
+    expect(third.report).toMatchObject({ commentsUpdated: 1 });
+    expect((await w.commentsOf(first.id))[0]).toMatchObject({ authorId: w.seed.memberId, body: expect.stringContaining("Edited") });
+    await w.db.destroy();
+  });
+});
+
+describe("what was taken away over there", () => {
+  it("is taken away here: a milestone, dates, a parent; and a milestone or label that changed is brought up to date", async () => {
+    const w = await world();
+    const v1 = { name: "v1", closed: false };
+    await w.run([issue(1), issue(2, { parentExternalId: "1", milestone: v1, startDate: "2026-01-10", dueDate: "2026-01-20", labels: [{ name: "bug", color: "#d73a4a" }] })]);
+    const { report } = await w.run([
+      issue(2, { updatedAt: day(6) }),
+      issue(3, { milestone: { name: "v1", closed: true, dueDate: "2026-02-01", description: "First" }, labels: [{ name: "bug", color: "#000000", description: "Broken" }] }),
+    ]);
+    expect(report).toMatchObject({ updated: 1, created: 1, parentsRemoved: 1, parentsSet: 0, milestonesCreated: 0, labelsCreated: 0 });
+    const [, second, third] = await w.list();
+    expect(second).not.toHaveProperty("milestone");
+    expect(second).not.toHaveProperty("parent");
+    expect(second!.labels).toEqual([]);
+    expect(second!.schedule).not.toHaveProperty("dueDate");
+    expect(second!.schedule).not.toHaveProperty("startDate");
+    expect(third!.milestone).toMatchObject({ name: "v1", status: "closed", dueDate: "2026-02-01", description: "First" });
+    expect(third!.labels).toMatchObject([{ name: "bug", color: "#000000", description: "Broken" }]);
+
+    await w.run([issue(3, { milestone: v1 })]);
+    expect((await w.list())[2]!.milestone).toMatchObject({ status: "open", dueDate: "2026-02-01" });
+    // Nothing more to take: the same again changes nothing.
+    expect((await w.run([issue(2, { updatedAt: day(6) }), issue(3, { milestone: v1 })])).report).toMatchObject({ unchanged: 2, updated: 0, parentsRemoved: 0 });
+    await w.db.destroy();
+  });
+
+  it("lets two issues change places as parent and child", async () => {
+    const w = await world();
+    await w.run([issue(1), issue(2, { parentExternalId: "1" })]);
+    const { report } = await w.run([issue(1, { parentExternalId: "2", updatedAt: day(5) }), issue(2, { updatedAt: day(5) })]);
+    expect(report).toMatchObject({ parentsRemoved: 1, parentsSet: 1 });
+    const [one, two] = await w.list();
+    expect(one!.parent!.id).toBe(two!.id);
+    expect(two).not.toHaveProperty("parent");
+    await w.db.destroy();
+  });
+});
+
 describe("a run that fails", () => {
+  it("in the middle of an issue leaves none of that issue behind", async () => {
+    const w = await world();
+    await w.run([issue(1)]);
+    await expect(w.run([issue(2)], [comment(2, 21, day(3)), comment(2, 22, day(4), { body: "x".repeat(200_001) })])).rejects.toThrow();
+    expect((await w.list()).map((i) => i.subject)).toEqual(["Issue 1"]);
+    const mirrorId = (await w.b.getProjectMirror({ actorId: w.A, projectId: (await w.project()).id }))!.id;
+    expect((await w.b.listExternalIssues({ actorId: w.A, mirrorId, pagination: { limit: 50 } })).items.map((e) => e.externalId)).toEqual(["1"]);
+    expect((await w.b.listComments({ actorId: w.A, issues: { projectId: (await w.project()).id }, pagination: { limit: 50 } })).items).toEqual([]);
+    expect((await w.syncRuns())[0]).toMatchObject({ outcome: "failed" });
+    await w.db.destroy();
+  });
+
   it("part way keeps what it wrote, records no cursor, and is made good by the next run from the last good cursor", async () => {
     const w = await world();
     await w.run([issue(1)]);

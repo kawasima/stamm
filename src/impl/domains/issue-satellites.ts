@@ -26,6 +26,7 @@ import { inTransaction } from "../tx.js";
 
 type SatelliteMethods =
   | "setIssueAssignees" | "setIssueLabels" | "setIssueCategory" | "setIssueMilestone"
+  | "removeIssueMilestone" | "removeIssueParent"
   | "setIssueParent" | "setIssueSchedule" | "setIssueEstimation" | "setIssueProgress" | "setIssueIteration"
   | "watchIssue" | "unwatchIssue" | "listIssueWatchers"
   | "createIssueRelation" | "deleteIssueRelation" | "listIssueRelations";
@@ -101,6 +102,16 @@ export function issueSatelliteBehaviors(ctx: Ctx): Pick<Behaviors, SatelliteMeth
       const projectId = await assertCanWriteIssue(ctx, issueId, actorId, "issue.update");
       await assertInProject(db, projectId, "milestones", [milestoneId]);
       return upsertOne("issue_milestones", milestoneCodec, issueId, IssueMilestone.parse({ id: ctx.genId(), issueId, milestoneId }));
+    },
+
+    removeIssueMilestone: async ({ actorId, issueId }) => {
+      await assertCanWriteIssue(ctx, issueId, actorId, "issue.update");
+      await db.deleteFrom("issue_milestones").where("issue_id", "=", issueId).execute();
+    },
+
+    removeIssueParent: async ({ actorId, childIssueId }) => {
+      await assertCanWriteIssue(ctx, childIssueId, actorId, "issue.update");
+      await db.deleteFrom("issue_parents").where("child_issue_id", "=", childIssueId).execute();
     },
 
     setIssueParent: async ({ actorId, childIssueId, parentIssueId }) => {

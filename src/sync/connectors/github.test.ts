@@ -37,6 +37,13 @@ describe("GitHub issues in the form the sync writes", () => {
     expect(changes.comments).toEqual([{ externalId: "11", url: `${url(1)}#issuecomment-11`, issueExternalId: "1", author: "ghost", createdAt: "2026-01-02T00:00:00Z", updatedAt: "2026-01-03T00:00:00Z" }]);
   });
 
+  it("name a parent only when it is in the same repository", () => {
+    const parent = (repo: string) => toChanges(REPO, [issue(2, { parent_issue_url: `https://api.github.com/repos/${repo}/issues/1` })], []).changes.issues[0]!;
+    expect(parent("Acme/App").parentExternalId).toBe("1");
+    expect(parent("acme/other")).not.toHaveProperty("parentExternalId");
+    expect(parent("acme/app-two")).not.toHaveProperty("parentExternalId");
+  });
+
   it("leave out pull requests and the comments on them, and count them", () => {
     const { changes, notes } = toChanges(REPO, [issue(1), issue(2, { pull_request: {} })], [comment(1, 11), comment(2, 12)]);
     expect(changes.issues.map((i) => i.externalId)).toEqual(["1"]);
@@ -70,7 +77,10 @@ describe("the GitHub connector", () => {
   });
 
   it("hands back a cursor from before it started reading, so nothing that changes meanwhile is missed", async () => {
-    expect((await reading().connector.fetch(REPO)).cursor).toBe("2026-03-01T11:50:00.000Z");
+    // Reading takes an hour here; the cursor must not move with it.
+    let time = Date.parse("2026-03-01T12:00:00.000Z");
+    const read = async <T>(): Promise<T[]> => { time += 60 * 60 * 1000; return []; };
+    expect((await githubConnector(read, () => new Date(time)).fetch(REPO)).cursor).toBe("2026-03-01T11:50:00.000Z");
   });
 
   it("says where a repository lives, and refuses what is not one", async () => {

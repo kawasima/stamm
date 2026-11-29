@@ -43,6 +43,7 @@ const NOT_PLANNED = { name: "not planned", color: "#ededed", description: "Close
 const OVERLAP_MS = 10 * 60 * 1000;
 
 const numberOf = (url: string): string => url.slice(url.lastIndexOf("/") + 1);
+const inRepo = (repo: string, apiUrl: string): boolean => apiUrl.toLowerCase().includes(`/repos/${repo.toLowerCase()}/issues/`);
 /** A comment's id, from the only place the web and the API both show it. */
 export const commentIdOf = (htmlUrl: string): string => /#issuecomment-(\d+)$/.exec(htmlUrl)?.[1] ?? htmlUrl;
 const login = (u: { login: string } | null): string => u?.login ?? "ghost";
@@ -79,7 +80,8 @@ export function toChanges(repo: string, issues: GitHubIssue[], comments: GitHubC
               ...(i.milestone.due_on ? { dueDate: i.milestone.due_on.slice(0, 10) } : {}),
             },
           } : {}),
-          ...(i.parent_issue_url ? { parentExternalId: numberOf(i.parent_issue_url) } : {}),
+          // A parent in another repository is not in this mirror; its number would name the wrong issue here.
+          ...(i.parent_issue_url && inRepo(repo, i.parent_issue_url) ? { parentExternalId: numberOf(i.parent_issue_url) } : {}),
         };
       }),
       comments: comments.filter((c) => !pulls.has(numberOf(c.issue_url))).map((c) => ({

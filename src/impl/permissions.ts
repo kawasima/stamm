@@ -109,6 +109,8 @@ export async function hasPermission(ctx: Ctx, projectId: string, userId: string,
   if (ctx.scope?.readOnly) return false;
   if (!scopeAllowsProject(ctx, projectId)) return false;
   if (await isGlobalAdmin(ctx, userId)) return true;
+  // In a mirror the sync writes what happened elsewhere; the actor says who did it there, not who may do it here.
+  if (await writesAsSync(ctx, projectId)) return true;
   const roles = await rolesOf(ctx, projectId, userId);
   return roles.some((r) => r.permissions.includes(perm));
 }
@@ -128,6 +130,16 @@ export async function assertNotMirrored(ctx: Ctx, projectId: string): Promise<vo
   const row = await ctx.db.selectFrom("project_mirrors as m").innerJoin("projects as p", "p.id", "m.project_id")
     .select(["p.identifier as identifier", "m.source_url as sourceUrl"]).where("m.project_id", "=", projectId).executeTakeFirst();
   if (row) throw new MirrorReadOnlyError(row.identifier, row.sourceUrl);
+}
+
+/**
+ * Whether this caller is the sync writing into a mirror. There its writes are not
+ * held to roles or to the workflow: both say what people may do here, and nobody
+ * does anything here. Outside a mirror the sync is an ordinary caller.
+ */
+export async function writesAsSync(ctx: Ctx, projectId: string): Promise<boolean> {
+  if (!ctx.sync) return false;
+  return (await ctx.db.selectFrom("project_mirrors").select("id").where("project_id", "=", projectId).executeTakeFirst()) !== undefined;
 }
 
 /**

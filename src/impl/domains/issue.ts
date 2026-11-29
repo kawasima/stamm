@@ -20,7 +20,7 @@ import { makeCodec } from "../db/codec.js";
 import { appendActivity } from "../timeline.js";
 import { recordEstimationChange, recordScheduleChange, recordStatusChange } from "../issue-events.js";
 import { notifyIssueEvent } from "../notifications.js";
-import { assertCanWrite, assertNotMirrored, isGlobalAdmin, isMember, roleIdsOf, assertAssignable } from "../permissions.js";
+import { assertCanWrite, assertNotMirrored, isGlobalAdmin, isMember, roleIdsOf, assertAssignable, writesAsSync } from "../permissions.js";
 import { asMissing, assertCanReadIssue, assertCanWriteIssue, issueVisible, readableIssueIds } from "../issue-visibility.js";
 import { createdAt, issueMatches, updatedAt } from "../issue-filter.js";
 import { listPage, nullsLast, text } from "../listing.js";
@@ -300,7 +300,7 @@ export function issueBehaviors(ctx: Ctx): Pick<Behaviors, IssueMethods> {
       if (expectedStatusId !== undefined && expectedStatusId !== fromStatusId) {
         throw new ConflictError(`Issue ${issueId} is in status ${fromStatusId}, not the expected ${expectedStatusId}`);
       }
-      if (!(await isGlobalAdmin(ctx, actorId))) {
+      if (!(await isGlobalAdmin(ctx, actorId)) && !(await writesAsSync(ctx, issue.projectId))) {
         // A workflow rule with empty roleIds means "any member", so membership
         // itself has to be checked here; the rule check below doesn't do it.
         if (!(await isMember(ctx, issue.projectId, actorId))) {

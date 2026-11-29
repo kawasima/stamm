@@ -44,6 +44,9 @@ export interface Behaviors {
   setIssueCategory: Fn<typeof B.SetIssueCategory>;
   setIssueMilestone: Fn<typeof B.SetIssueMilestone>;
   setIssueParent: Fn<typeof B.SetIssueParent>;
+  // Taking these off again is so far only the sync's to do; no tool offers it.
+  removeIssueMilestone: Fn<typeof B.RemoveIssueMilestone>;
+  removeIssueParent: Fn<typeof B.RemoveIssueParent>;
   setIssueSchedule: Fn<typeof B.SetIssueSchedule>;
   setIssueEstimation: Fn<typeof B.SetIssueEstimation>;
   setIssueProgress: Fn<typeof B.SetIssueProgress>;
