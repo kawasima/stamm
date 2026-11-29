@@ -28,6 +28,7 @@ import { assertTransitionAllowed, availableTransitions, resolveDefaultStatus, tr
 import { validateCustomFields } from "./custom-field.js";
 import { assertInProject, PROJECT_ATTACHMENTS } from "../references.js";
 import { inTransaction } from "../tx.js";
+import { externalInfoOf, withInfo } from "../mirrors.js";
 
 type IssueMethods =
   | "createIssue" | "getIssue" | "getIssueByKey" | "getIssueDetail"
@@ -54,6 +55,8 @@ export function issueBehaviors(ctx: Ctx): Pick<Behaviors, IssueMethods> {
     if (!row) throw new NotFoundError("Issue", issueId);
     return issueCodec.decode(row);
   };
+
+  const withExternal = async (issue: IssueT) => withInfo(issue, "external", await externalInfoOf(ctx, [issue.id]));
 
   const seenOrNotFound = async (actorId: string, issue: IssueT): Promise<IssueT> => {
     await assertCanReadIssue(ctx, issue.id, actorId);
@@ -161,7 +164,7 @@ export function issueBehaviors(ctx: Ctx): Pick<Behaviors, IssueMethods> {
       return issue;
     },
 
-    getIssue: async ({ actorId, issueId }) => seenOrNotFound(actorId, await loadIssue(issueId)),
+    getIssue: async ({ actorId, issueId }) => withExternal(await seenOrNotFound(actorId, await loadIssue(issueId))),
 
     getIssueByKey: async ({ actorId, key }) => {
       const dash = key.lastIndexOf("-");
@@ -174,7 +177,7 @@ export function issueBehaviors(ctx: Ctx): Pick<Behaviors, IssueMethods> {
         .where("number", "=", number)
         .executeTakeFirst();
       if (!row) throw new NotFoundError("Issue", key);
-      return asMissing("Issue", key, () => seenOrNotFound(actorId, issueCodec.decode(row)));
+      return withExternal(await asMissing("Issue", key, () => seenOrNotFound(actorId, issueCodec.decode(row))));
     },
 
     getIssueDetail: async ({ actorId, issueId }) => {
@@ -199,7 +202,7 @@ export function issueBehaviors(ctx: Ctx): Pick<Behaviors, IssueMethods> {
       const readable = await readableIssueIds(ctx, actorId, linked);
       const visibleParent = parent && readable.has(parent.id) ? parent : undefined;
       const visibleRelations = relations.filter((r) => readable.has(r.relatedIssueId));
-      return IssueDetail.parse({ ...issue, assignees, labels, watchers, relations: visibleRelations, category, milestone, iteration, parent: visibleParent, schedule, estimation, progress });
+      return IssueDetail.parse({ ...(await withExternal(issue)), assignees, labels, watchers, relations: visibleRelations, category, milestone, iteration, parent: visibleParent, schedule, estimation, progress });
     },
 
     updateIssue: async (args) => {
@@ -456,6 +459,9 @@ export function issueBehaviors(ctx: Ctx): Pick<Behaviors, IssueMethods> {
           if (i.relations) i.relations = (i.relations as { relatedIssueId: string }[]).filter((r) => readable.has(r.relatedIssueId));
         }
       }
+
+      const external = await externalInfoOf(ctx, items.map((i) => i.id as string));
+      for (const i of items) if (external.has(i.id as string)) i.external = external.get(i.id as string);
 
       return { items: items as never, nextCursor };
     },

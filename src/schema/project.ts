@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { Id, Resource, Slug } from "./common.js";
+import { MirrorInfo } from "./mirror.js";
 
 export const Project = Resource.extend({
   identifier: Slug,
@@ -11,6 +12,12 @@ export const Project = Resource.extend({
    */
   codeOfConduct: z.string().max(20000).optional(),
   codeOfConductUpdatedAt: z.string().optional(),
+});
+
+/** A project as a reader gets it: with what it mirrors, when it is a copy of a project elsewhere. */
+export const ProjectSeen = Project.extend({
+  /** Present when the project is read-only here and changed in another system. */
+  mirror: MirrorInfo.optional(),
 });
 
 export const ProjectHierarchy = Resource.extend({
@@ -28,6 +35,7 @@ export const ProjectCategory = Resource.extend({
 });
 
 export type Project = z.infer<typeof Project>;
+export type ProjectSeen = z.infer<typeof ProjectSeen>;
 export type ProjectHierarchy = z.infer<typeof ProjectHierarchy>;
 export type ProjectVisibility = z.infer<typeof ProjectVisibility>;
 export type ProjectLifecycle = z.infer<typeof ProjectLifecycle>;

@@ -60,6 +60,7 @@ export const SIMPLE_TOOLS: SimpleTool[] = [
   { name: "project_unarchive", description: "Unarchive a project", contract: B.UnarchiveProject, behavior: "unarchiveProject", annotations: IDEM },
   { name: "project_set_visibility", description: "Set a project's visibility", contract: B.SetProjectVisibility, behavior: "setProjectVisibility", annotations: IDEM },
   { name: "project_set_parent", description: "Set a project's parent", contract: B.SetProjectParent, behavior: "setProjectParent", annotations: IDEM },
+  { name: "sync_run_list", description: "List the runs of the sync that copies a mirrored project from another issue tracker, latest first. A project that is a mirror says so in project_get (mirror), and is read-only here", contract: B.ListSyncRuns, behavior: "listSyncRuns", annotations: RO },
   { name: "project_members", description: "List members of a project", contract: B.ListProjectMembers, behavior: "listProjectMembers", annotations: RO },
   { name: "project_member_add", description: "Add a member to a project", contract: B.AddProjectMember, behavior: "addProjectMember" },
   { name: "project_member_update", description: "Update a project member's roles", contract: B.UpdateProjectMember, behavior: "updateProjectMember", annotations: IDEM },

@@ -84,7 +84,7 @@ const values = (w: W): Record<string, unknown> => ({
   eventType: "issue.assigned", isRead: false, action: "created", parentProjectId: w.projectId, memberUserId: w.s.memberId,
   occurredAfter: "2026-01-01", occurredBefore: "2026-12-31", occurredFrom: "2026-01-01T00:00:00Z", occurredUntil: "2027-01-01T00:00:00Z", kinds: ["status"],
   spentOnFrom: "2026-01-01", spentOnTo: "2026-12-31", groupBy: "user", include: ["labels"], sortDirection: "asc", pagination: { limit: 100 },
-  filter: issueFilter(w), issues: issueFilter(w), authorIds: w.users,
+  filter: issueFilter(w), issues: issueFilter(w), authorIds: w.users, outcome: "succeeded",
 });
 
 const LISTINGS: [string, keyof Behaviors, AnyContract][] = [

@@ -212,6 +212,18 @@ export interface Behaviors {
   deleteUserGroup: Fn<typeof B.DeleteUserGroup>;
   listUserGroups: Fn<typeof B.ListUserGroups>;
 
+  // --- Mirrored projects (written by the sync only; see behavior/mirror.ts) ---
+  createProjectMirror: Fn<typeof B.CreateProjectMirror>;
+  getProjectMirror: Fn<typeof B.GetProjectMirror>;
+  putExternalIssue: Fn<typeof B.PutExternalIssue>;
+  listExternalIssues: Fn<typeof B.ListExternalIssues>;
+  putExternalComment: Fn<typeof B.PutExternalComment>;
+  listExternalComments: Fn<typeof B.ListExternalComments>;
+  putExternalUser: Fn<typeof B.PutExternalUser>;
+  listExternalUsers: Fn<typeof B.ListExternalUsers>;
+  recordSyncRun: Fn<typeof B.RecordSyncRun>;
+  listSyncRuns: Fn<typeof B.ListSyncRuns>;
+
   createCustomFieldDefinition: Fn<typeof B.CreateCustomFieldDefinition>;
   getCustomFieldDefinition: Fn<typeof B.GetCustomFieldDefinition>;
   updateCustomFieldDefinition: Fn<typeof B.UpdateCustomFieldDefinition>;

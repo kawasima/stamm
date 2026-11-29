@@ -22,3 +22,4 @@ export * from "./notification.js";
 export * from "./activity.js";
 export * from "./statistics.js";
 export * from "./credential.js";
+export * from "./mirror.js";

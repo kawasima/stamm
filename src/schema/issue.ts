@@ -17,6 +17,7 @@ import { Label } from "./label.js";
 import { UserRef } from "./user.js";
 import { Category } from "./category.js";
 import { Milestone } from "./milestone.js";
+import { ExternalInfo } from "./mirror.js";
 
 // ============================================================
 // Issue - Long-Term Event
@@ -132,7 +133,13 @@ export const IssueProgress = Resource.extend({
  * Fully-hydrated issue for a detail view. Arrays are always present (possibly
  * empty); 0..1 satellites are optional. Used by GetIssueDetail.
  */
-export const IssueDetail = Issue.extend({
+/** An issue as a reader gets it: with where it comes from, when it is a copy of one elsewhere. */
+export const IssueSeen = Issue.extend({
+  /** Present when the issue mirrors one in another system, which is where it is changed. */
+  external: ExternalInfo.optional(),
+});
+
+export const IssueDetail = IssueSeen.extend({
   // Satellites that reference another resource are hydrated into that resource
   // (the link rows are an internal detail — a consumer wants the label's name,
   // the assignee's display name, the milestone's title) so a detail view renders
@@ -155,7 +162,7 @@ export const IssueDetail = Issue.extend({
  * populated only when requested via ListIssues `include`. For arrays,
  * `undefined` means "not requested" and `[]` means "requested, none exist".
  */
-export const IssueListItem = Issue.extend({
+export const IssueListItem = IssueSeen.extend({
   // Satellites are hydrated into their target resource, exactly as IssueDetail.
   assignees: z.array(UserRef).optional(),
   labels: z.array(Label).optional(),
@@ -194,6 +201,7 @@ export type IssueAssignee = z.infer<typeof IssueAssignee>;
 export type IssueSchedule = z.infer<typeof IssueSchedule>;
 export type IssueEstimation = z.infer<typeof IssueEstimation>;
 export type IssueProgress = z.infer<typeof IssueProgress>;
+export type IssueSeen = z.infer<typeof IssueSeen>;
 export type IssueDetail = z.infer<typeof IssueDetail>;
 export type IssueListItem = z.infer<typeof IssueListItem>;
 export type IssueInclude = z.infer<typeof IssueInclude>;

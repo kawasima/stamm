@@ -23,6 +23,7 @@ import { activityBehaviors } from "./domains/activity.js";
 import { draftBehaviors } from "./domains/draft.js";
 import { templateBehaviors } from "./domains/template.js";
 import { viewBehaviors } from "./domains/view.js";
+import { mirrorBehaviors } from "./domains/mirror.js";
 
 export { makeSqlite, makePostgres } from "./db/dialects.js";
 export { migrateToLatest } from "./db/migrate.js";
@@ -58,6 +59,7 @@ export function createSqlBehaviors(db: Kysely<Database>, opts: CtxOptions = {}):
     ...draftBehaviors(ctx),
     ...templateBehaviors(ctx),
     ...viewBehaviors(ctx),
+    ...mirrorBehaviors(ctx),
   };
   return Object.assign(self, withDbErrors(self));
 }

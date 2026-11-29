@@ -14,6 +14,7 @@ import { assertGlobalAdmin, assertCanReadProject, canReadProject, isGlobalAdmin 
 import { assertNoCycle } from "../references.js";
 import { inTransaction } from "../tx.js";
 import { appendActivity } from "../timeline.js";
+import { mirrorInfoOf, withInfo } from "../mirrors.js";
 
 type ProjectMethods =
   | "createProject" | "getProject" | "getProjectByIdentifier" | "updateProject" | "deleteProject" | "listProjects"
@@ -80,7 +81,7 @@ export function projectBehaviors(ctx: Ctx): Pick<Behaviors, ProjectMethods> {
       const row = await db.selectFrom("projects").selectAll().where("id", "=", projectId).executeTakeFirst();
       if (!row) throw new NotFoundError("Project", projectId);
       await assertCanReadProject(ctx, projectId, actorId);
-      return projectCodec.decode(row);
+      return withInfo(projectCodec.decode(row), "mirror", await mirrorInfoOf(ctx, [projectId]));
     },
 
     getProjectByIdentifier: async ({ actorId, identifier }) => {
@@ -91,7 +92,7 @@ export function projectBehaviors(ctx: Ctx): Pick<Behaviors, ProjectMethods> {
       const row = await db.selectFrom("projects").selectAll().where("identifier", "=", identifier).executeTakeFirst();
       if (!row) return null;
       if (!(await canReadProject(ctx, row.id, actorId))) return null;
-      return projectCodec.decode(row);
+      return withInfo(projectCodec.decode(row), "mirror", await mirrorInfoOf(ctx, [row.id]));
     },
 
     updateProject: async ({ actorId, projectId, name, description, codeOfConduct }) => {
@@ -163,7 +164,8 @@ export function projectBehaviors(ctx: Ctx): Pick<Behaviors, ProjectMethods> {
       }
       const by = args.sortBy ?? "identifier";
       const page = await listPage(q, { name: `projects ${by}`, keys: [text(`projects.${by}`, args.sortDirection ?? "asc")] }, "projects.id", args.pagination);
-      return { items: page.items.map((r) => projectCodec.decode(r)), nextCursor: page.nextCursor };
+      const mirrors = await mirrorInfoOf(ctx, page.items.map((r) => r.id as string));
+      return { items: page.items.map((r) => withInfo(projectCodec.decode(r), "mirror", mirrors)), nextCursor: page.nextCursor };
     },
 
     archiveProject: async ({ actorId, projectId }) => {

@@ -2,6 +2,7 @@ import { z } from "zod";
 import { Id, PaginationParams, Slug } from "../schema/common.js";
 import {
   Project,
+  ProjectSeen,
   ProjectVisibility,
   ProjectLifecycle,
   ProjectCategory,
@@ -29,13 +30,13 @@ export const CreateProject = z.function()
 /** Get a project by ID */
 export const GetProject = z.function()
   .args(z.object({ actorId: Id, projectId: Id }))
-  .returns(z.promise(Project));
+  .returns(z.promise(ProjectSeen));
 
 /** Get a project by its slug identifier */
 export const GetProjectByIdentifier = z.function()
   .args(z.object({ actorId: Id, identifier: Slug }))
   // Natural-key lookup: null when no project has that identifier (not an error).
-  .returns(z.promise(Project.nullable()));
+  .returns(z.promise(ProjectSeen.nullable()));
 
 /** Update a project */
 export const UpdateProject = z.function()
@@ -70,7 +71,7 @@ export const ListProjects = z.function()
     sortDirection: SortDirection.optional(),
     pagination: PaginationParams,
   }))
-  .returns(z.promise(PaginatedResult(Project)));
+  .returns(z.promise(PaginatedResult(ProjectSeen)));
 
 // ============================================================
 // Project Lifecycle
@@ -119,7 +120,7 @@ export const ListSubProjects = z.function()
     projectId: Id,
     pagination: PaginationParams,
   }))
-  .returns(z.promise(PaginatedResult(Project)));
+  .returns(z.promise(PaginatedResult(ProjectSeen)));
 
 /** Get ancestor chain (for breadcrumb) */
 export const GetProjectAncestors = z.function()

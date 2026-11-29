@@ -14,6 +14,7 @@ import {
   IssueChange,
   IssueChangeKind,
   IssueDetail,
+  IssueSeen,
   IssueEstimation,
   IssueInclude,
   IssueListItem,
@@ -72,12 +73,12 @@ export const CreateIssue = z.function()
 /** Get an issue by ID */
 export const GetIssue = z.function()
   .args(z.object({ actorId: Id, issueId: Id }))
-  .returns(z.promise(Issue));
+  .returns(z.promise(IssueSeen));
 
 /** Get an issue by its key (e.g., "PROJ-123") */
 export const GetIssueByKey = z.function()
   .args(z.object({ actorId: Id, key: z.string() }))
-  .returns(z.promise(Issue));
+  .returns(z.promise(IssueSeen));
 
 /**
  * Get an issue joined with its bounded satellites (assignees, labels, schedule,
