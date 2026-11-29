@@ -17,3 +17,4 @@ rather than editing it.
 | [0009](0009-contracts-are-kept-both-ways.md) | Contracts are kept both ways | Accepted |
 | [0010](0010-reading-comes-before-writing-and-what-holds-keeps-holding.md) | Reading comes before writing, and what holds keeps holding | Accepted |
 | [0011](0011-lists-of-ids-are-rows.md) | Lists of ids are rows, and a draft ends when it becomes an issue | Accepted |
+| [0012](0012-mirrors-are-read-only-and-sync-runs-outside.md) | A mirrored project is read-only, and the sync runs outside the server | Accepted |

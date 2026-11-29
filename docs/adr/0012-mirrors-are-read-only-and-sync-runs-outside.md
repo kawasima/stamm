@@ -1,0 +1,87 @@
+# 12. A mirrored project is read-only, and the sync runs outside the server
+
+- Status: Accepted
+- Date: 2026-11-29
+
+## Context
+
+`stamm-import-github` copied a GitHub repository's issues into a project, one way,
+and could be run again. Everything that made it a sync rather than an import was
+borrowed or missing. Which GitHub issue an issue stood for lived in a custom field,
+and which comment in the first line of the body. Nothing remembered how far it had
+read, so every run read everything. Who was who was passed on each run. And the
+project stayed writable: an edit made in stamm was silently overwritten by the next
+run, because GitHub wins.
+
+The same thing is wanted for Redmine and Backlog, which have statuses, trackers and
+priorities of their own and keep the history of an issue's status.
+
+[0002](0002-stamm-is-an-issue-tracking-system-of-record.md) put webhooks and
+automation outside stamm as integration and transport concerns: retries, ordering,
+back-pressure. Reading another system on a schedule is the same kind of thing.
+
+## Decision
+
+**A project can be a mirror**: a one-way copy of a project in another issue tracker.
+That is a fact about the project, stored with it (`ProjectMirror`), not a way of
+configuring roles.
+
+**A mirror is read-only for everyone but the sync**, a global admin included. A
+change belongs in the other system; one made here would be lost or would hide what
+is there. The refusal is its own error and names the other system. It is checked
+where writes are gated (`assertCanWrite`) and in the few writes that are gated some
+other way: transitions, which the workflow decides; labels, categories and workflow
+settings, which only an admin makes; watching. A test lists every write there is
+and fails on one that is neither refused nor left open for a stated reason.
+
+What stays writable is what is not copied: who is a member, who may read, the
+project's own settings, and each reader's own views and board order.
+
+**Being the sync is a property of the caller, not of a user.** It is a flag on the
+context that only an in-process caller can set, like `silent`. No transport can ask
+for it, so the sync user's key opens nothing.
+
+**stamm records what a copy stands for**, in rows with foreign keys
+([0008](0008-the-database-guards-references.md)): the issue and the comment over
+there, who is who, and each run of the sync with the cursor it reached. The cursor
+of the latest run that succeeded is where the next one reads from. A failed run
+records none, so nothing it missed is skipped.
+
+**Readers are told.** A project says what it mirrors and when it last synced; an
+issue says where it comes from; the runs can be listed. A generated client can then
+hide its edit controls and show how fresh the copy is. These are the only parts
+exposed as tools.
+
+**Reading the other system stays outside the server** (`stamm-sync`). A connector
+reads its system and translates into a form that is no tracker's own
+(`src/sync/model.ts`); one shared routine writes that into the mirror
+(`src/sync/apply.ts`), at the times things happened over there and without
+notifications. stamm does not schedule runs and does not store the other system's
+credentials. 0002 stands as it is.
+
+The neutral form names a status by name, or only as open or closed; carries the
+history of status changes when the system keeps one; and has room for tracker,
+priority, dates and estimate. GitHub uses the least of it. Statuses, issue types and
+priorities are matched by name and made when missing; a new status is done when the
+other system calls it closed, and to-do otherwise.
+
+## Consequences
+
+- An admin cannot fix a typo in a mirrored issue. That is the point; the fix is made
+  over there and arrives with the next run.
+- A project that already has issues cannot become a mirror, and a mirror cannot yet be
+  turned back into an ordinary project. Cutting over from the other system to stamm
+  needs that, and is not built.
+- Nothing is deleted. An issue deleted over there stays here, since a run sees only
+  what changed. Attachments' contents and logged time are not copied.
+- A status the sync makes lands in the to-do or done category. One that means "in
+  progress" has to be recategorized by an admin, once.
+- Statuses, issue types and priorities are the workspace's, so mirroring a tracker
+  with its own adds to what every project can use.
+- The first run after `--map` is forgotten rewrites every text of that person with a
+  line naming them. `--dry-run` does the whole run in a transaction and rolls it
+  back, so its report is exact; run it first.
+- Projects made by `stamm-import-github` are converted by migration 0018. Who is who
+  was never stored, so `--map` is given once more.
+- Running inside the server later would change who starts a run and nothing else:
+  the routine that writes is already separate from the one that reads.
