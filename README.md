@@ -333,15 +333,21 @@ A project can carry a Code of Conduct as free text (`project_update` with `codeO
 
 On connect, the server sends the Code of Conduct of the projects the key can see as MCP `instructions`, which the client adds to the agent's context. A key limited to a few projects gets those texts in full; with more than three, only the list of projects, and the agent reads each with `project_get`. The `comment_add` and `issue_create` descriptions also tell the agent to read it before writing. Whether a client puts `instructions` into the agent's context depends on the client.
 
-### Importing GitHub issues
+### Mirroring another issue tracker
 
 ```sh
-STAMM_DB=stamm.db npx stamm-import-github --repo owner/name --project my-project --dry-run
+STAMM_DB=stamm.db npx stamm-sync --source github:owner/name --project my-project --dry-run
 ```
 
-One-way import of issues and their comments into a project of its own (pull requests are skipped). GitHub is read through the `gh` CLI. Creation, closing and comment times are kept, and no notifications are sent. Texts are written by a `github-import` user that names the original author; `--map githubLogin=stammLogin` (repeatable) writes a person's texts as their stamm user instead. Logins are never matched implicitly.
+One-way sync of another tracker's issues and comments into a project of its own, which becomes a **mirror**: read-only in stamm, changed in the other system ([ADR-0012](docs/adr/0012-mirrors-are-read-only-and-sync-runs-outside.md)). Run it again, by hand or from cron, to bring over what changed since the last run that succeeded; `--full` reads everything again. stamm does not schedule it and does not store the other system's credentials.
 
-Running it again creates only what is new and updates what differs. GitHub wins over local edits to imported text, labels and open/closed state; comments added in stamm are kept, and nothing is deleted. stamm numbers issues itself, so a GitHub number survives only in the `GitHub URL` custom field.
+- **Read-only.** Nobody but the sync can write an issue, a comment or anything else that hangs off an issue in a mirror, a global admin included. The refusal names the other system. Members, visibility and each reader's own views stay writable.
+- **Told to readers.** `project_get` carries `mirror` (system, source URL, last sync), an issue carries `external` (its key and URL over there), and `sync_run_list` lists the runs. A generated client can hide its edit controls and show how fresh the copy is.
+- **Faithful times.** Creation, comments and changes of status are written at the time they happened over there, in order, and no notifications are sent.
+- **Authors.** Texts are written by a sync user that names the original author. `--map theirLogin=stammLogin` (repeatable) writes a person's texts as their stamm user instead; a mapping is kept with the mirror once given. Logins are never matched implicitly.
+- **Repeatable.** A run creates only what is new and updates what differs; the other system wins. Nothing is deleted. `--dry-run` does the whole run and rolls it back, so its report is what a real run would do.
+
+The only connector so far is `github` (issues, not pull requests; read through the `gh` CLI, which must be logged in). A connector reads its system and translates into a tracker-neutral form (`src/sync/model.ts`) that also has room for named statuses with their full history, trackers and priorities, as Redmine and Backlog have; writing into stamm is shared (`src/sync/apply.ts`).
 
 ## Scripts
 

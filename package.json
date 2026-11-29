@@ -10,7 +10,7 @@
     "stamm-mcp": "dist/bin/stamm-mcp.js",
     "stamm-http": "dist/bin/stamm-http.js",
     "stamm-bridge": "dist/bin/stamm-bridge.js",
-    "stamm-import-github": "dist/bin/stamm-import-github.js"
+    "stamm-sync": "dist/bin/stamm-sync.js"
   },
   "scripts": {
     "build": "tsc -p tsconfig.build.json",

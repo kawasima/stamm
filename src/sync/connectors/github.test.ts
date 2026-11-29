@@ -1,0 +1,83 @@
+import { describe, expect, it } from "vitest";
+import { SourceChanges } from "../model.js";
+import { githubConnector, toChanges, type GitHubComment, type GitHubIssue } from "./github.js";
+
+const REPO = "acme/app";
+const url = (n: number) => `https://github.com/${REPO}/issues/${n}`;
+const issue = (n: number, over: Partial<GitHubIssue> = {}): GitHubIssue => ({
+  number: n, html_url: url(n), title: `Issue ${n}`, body: `Body ${n}`, state: "open", state_reason: null,
+  created_at: `2026-01-0${n}T00:00:00Z`, updated_at: `2026-01-0${n}T00:00:00Z`, closed_at: null,
+  user: { login: "octo" }, assignees: [], labels: [], milestone: null, ...over,
+});
+const comment = (n: number, id: number, over: Partial<GitHubComment> = {}): GitHubComment => ({
+  html_url: `${url(n)}#issuecomment-${id}`, issue_url: `https://api.github.com/repos/${REPO}/issues/${n}`,
+  body: `Comment ${id}`, created_at: "2026-01-02T00:00:00Z", updated_at: "2026-01-03T00:00:00Z", user: { login: "octo" }, ...over,
+});
+
+describe("GitHub issues in the form the sync writes", () => {
+  it("carry what GitHub says of them", () => {
+    const { changes } = toChanges(REPO, [issue(1, {
+      state: "closed", state_reason: "completed", closed_at: "2026-01-05T00:00:00Z", assignees: [{ login: "Me" }],
+      labels: [{ name: "bug", color: "d73a4a", description: "Broken" }, { name: "odd", color: "nope", description: null }],
+      milestone: { title: "v1", description: null, due_on: "2026-02-01T08:00:00Z", state: "closed" },
+      parent_issue_url: `https://api.github.com/repos/${REPO}/issues/7`,
+    })], []);
+    expect(changes.issues).toEqual([{
+      externalId: "1", key: "acme/app#1", url: url(1), title: "Issue 1", body: "Body 1", author: "octo", assignees: ["Me"],
+      createdAt: "2026-01-01T00:00:00Z", updatedAt: "2026-01-01T00:00:00Z", status: { closed: true }, closedAt: "2026-01-05T00:00:00Z",
+      labels: [{ name: "bug", color: "#d73a4a", description: "Broken" }, { name: "odd" }],
+      milestone: { name: "v1", closed: true, dueDate: "2026-02-01" }, parentExternalId: "7",
+    }]);
+  });
+
+  it("say so with a label when closed as not planned, name a deleted author ghost, and leave an empty body out", () => {
+    const { changes } = toChanges(REPO, [issue(1, { state: "closed", state_reason: "not_planned", closed_at: "2026-01-06T00:00:00Z", user: null, body: null })], [comment(1, 11, { user: null, body: null })]);
+    expect(changes.issues[0]).toMatchObject({ author: "ghost", labels: [{ name: "not planned", color: "#ededed" }] });
+    expect(changes.issues[0]).not.toHaveProperty("body");
+    expect(changes.comments).toEqual([{ externalId: "11", url: `${url(1)}#issuecomment-11`, issueExternalId: "1", author: "ghost", createdAt: "2026-01-02T00:00:00Z", updatedAt: "2026-01-03T00:00:00Z" }]);
+  });
+
+  it("leave out pull requests and the comments on them, and count them", () => {
+    const { changes, notes } = toChanges(REPO, [issue(1), issue(2, { pull_request: {} })], [comment(1, 11), comment(2, 12)]);
+    expect(changes.issues.map((i) => i.externalId)).toEqual(["1"]);
+    expect(changes.comments.map((c) => c.externalId)).toEqual(["11"]);
+    expect(notes).toEqual({ pullRequestsSkipped: 1 });
+  });
+
+  it("are what the sync accepts", () => {
+    const { changes } = toChanges(REPO, [issue(1), issue(2, { state: "closed", closed_at: "2026-01-05T00:00:00Z", labels: [{ name: "bug", color: "d73a4a", description: null }] })], [comment(1, 11)]);
+    expect(() => SourceChanges.parse(changes)).not.toThrow();
+  });
+});
+
+describe("the GitHub connector", () => {
+  const reading = (issues: GitHubIssue[] = [], comments: GitHubComment[] = []) => {
+    const paths: string[] = [];
+    const read = async <T>(path: string): Promise<T[]> => { paths.push(path); return (path.includes("/issues/comments") ? comments : issues) as T[]; };
+    return { paths, connector: githubConnector(read, () => new Date("2026-03-01T12:00:00.000Z")) };
+  };
+
+  it("reads everything the first time, and what was updated since the cursor afterwards", async () => {
+    const { paths, connector } = reading([issue(1)], [comment(1, 11)]);
+    const first = await connector.fetch(REPO);
+    expect(paths).toEqual([`repos/${REPO}/issues?state=all&per_page=100&direction=asc`, `repos/${REPO}/issues/comments?per_page=100`]);
+    expect(first.changes.issues).toHaveLength(1);
+    await connector.fetch(REPO, first.cursor);
+    expect(paths.slice(2)).toEqual([
+      `repos/${REPO}/issues?state=all&per_page=100&direction=asc&since=2026-03-01T11%3A50%3A00.000Z`,
+      `repos/${REPO}/issues/comments?per_page=100&since=2026-03-01T11%3A50%3A00.000Z`,
+    ]);
+  });
+
+  it("hands back a cursor from before it started reading, so nothing that changes meanwhile is missed", async () => {
+    expect((await reading().connector.fetch(REPO)).cursor).toBe("2026-03-01T11:50:00.000Z");
+  });
+
+  it("says where a repository lives, and refuses what is not one", async () => {
+    const { connector, paths } = reading();
+    expect(connector.describe(REPO)).toEqual({ sourceUrl: "https://github.com/acme/app", name: "acme/app" });
+    expect(() => connector.describe("acme/app/../../user")).toThrow(/owner\/name/);
+    await expect(connector.fetch("acme app")).rejects.toThrow(/owner\/name/);
+    expect(paths).toEqual([]);
+  });
+});
