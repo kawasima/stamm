@@ -100,8 +100,9 @@ export function mirrorBehaviors(ctx: Ctx): Pick<Behaviors, MirrorMethods> {
 
     listExternalComments: async ({ actorId, mirrorId, issueId, pagination }) => {
       await seenMirror(actorId, mirrorId);
-      const q = db.selectFrom("external_comments").selectAll("external_comments").where("mirror_id", "=", mirrorId)
-        .where(({ exists, selectFrom }) => exists(selectFrom("comments").select("comments.id").whereRef("comments.id", "=", "external_comments.comment_id").where("comments.issue_id", "=", issueId)));
+      // Start from the issue's comments, which are few; the mirror's are all of the project's.
+      const q = db.selectFrom("external_comments").innerJoin("comments", "comments.id", "external_comments.comment_id").selectAll("external_comments")
+        .where("comments.issue_id", "=", issueId).where("external_comments.mirror_id", "=", mirrorId);
       const page = await listPage(q, { name: "external comments", keys: [] }, "external_comments.id", pagination);
       return { items: page.items.map((r) => commentCodec.decode(r)), nextCursor: page.nextCursor };
     },
