@@ -1,0 +1,308 @@
+import { describe, expect, it } from "vitest";
+import { createSqlBehaviors } from "../impl/index.js";
+import { createTestDb } from "../impl/test-db.js";
+import { ensureBootstrapped } from "../impl/bootstrap.js";
+import { MirrorReadOnlyError } from "../impl/errors.js";
+import { runSync, type SyncOptions } from "./apply.js";
+import type { Connector, SourceChangesInput } from "./model.js";
+
+type Issue = SourceChangesInput["issues"][number];
+type Comment = SourceChangesInput["comments"][number];
+
+const BASE = "https://tracker.example/acme/app";
+const day = (n: number) => `2026-01-${String(n).padStart(2, "0")}T00:00:00Z`;
+const at = (n: number) => new Date(day(n)).toISOString();
+const issue = (n: number, over: Partial<Issue> = {}): Issue => ({
+  externalId: String(n), key: `#${n}`, url: `${BASE}/issues/${n}`, title: `Issue ${n}`, body: `Body ${n}`,
+  author: "octo", createdAt: day(n), updatedAt: day(n), status: { closed: false }, ...over,
+});
+const comment = (n: number, id: number, created: string, over: Partial<Comment> = {}): Comment => ({
+  externalId: String(id), url: `${BASE}/issues/${n}#note-${id}`, issueExternalId: String(n), body: `Comment ${id}`,
+  author: "octo", createdAt: created, updatedAt: created, ...over,
+});
+
+async function world() {
+  const db = await createTestDb();
+  const NOW = "2026-06-01T00:00:00.000Z";
+  let clock: string | undefined;
+  /** The time it really is moves on a second with every run. */
+  let elapsed = 0;
+  const now = () => clock ?? new Date(Date.parse(NOW) + elapsed * 1000).toISOString();
+  const b = createSqlBehaviors(db, { now });
+  const seed = (await ensureBootstrapped(b))!;
+  const A = seed.adminId;
+  const deps = { behaviors: createSqlBehaviors(db, { now, silent: true, sync: true }), setClock: (t: string | undefined) => { clock = t; } };
+
+  /** What the connector was asked for, and what it hands over next. */
+  const asked: (string | undefined)[] = [];
+  let next: { issues: Issue[]; comments: Comment[]; fail?: string } = { issues: [], comments: [] };
+  let runs = 0;
+  const connector: Connector = {
+    system: "fake", label: "Fake",
+    describe: (source) => ({ sourceUrl: `https://tracker.example/${source}`, name: source }),
+    fetch: async (_source, cursor) => {
+      asked.push(cursor);
+      if (next.fail) throw new Error(next.fail);
+      return { changes: next, cursor: `cursor-${++runs}`, notes: { skippedOverThere: 1 } };
+    },
+  };
+  const start = (opts: Partial<SyncOptions>) => runSync(deps, connector, { source: "acme/app", project: "app", ...opts }).finally(() => { elapsed++; });
+  const run = (issues: Issue[], comments: Comment[] = [], opts: Partial<SyncOptions> = {}) => {
+    next = { issues, comments };
+    return start(opts);
+  };
+  /** A run in which reading the other system fails. */
+  const runUnreadable = (message: string, opts: Partial<SyncOptions> = {}) => {
+    next = { issues: [], comments: [], fail: message };
+    return start(opts);
+  };
+  const project = async () => (await b.getProjectByIdentifier({ actorId: A, identifier: "app" }))!;
+  const list = async () =>
+    (await b.listIssues({ actorId: A, filter: { projectId: (await project()).id }, include: ["labels", "parent", "milestone", "assignees", "schedule", "estimation"], sortBy: "number", pagination: { limit: 50 } })).items;
+  const commentsOf = async (issueId: string) => (await b.listComments({ actorId: A, issueId, pagination: { limit: 50 } })).items;
+  const history = async (issueId: string) => (await b.listIssueStatusHistory({ actorId: A, issueId, pagination: { limit: 50 } })).items;
+  const statusNames = async () => new Map((await b.listStatuses({ actorId: A, pagination: { limit: 100 } })).items.map((s) => [s.id, s.name]));
+  const syncRuns = async () => (await b.listSyncRuns({ actorId: A, projectId: (await project()).id, pagination: { limit: 50 } })).items;
+  return { db, b, seed, A, asked, run, runUnreadable, project, list, commentsOf, history, statusNames, syncRuns, NOW };
+}
+
+describe("the first run", () => {
+  it("makes the project a mirror and copies issues with their times, state, labels, milestone and parent", async () => {
+    const w = await world();
+    const { report } = await w.run([
+      issue(1, { status: { closed: true }, closedAt: day(5), labels: [{ name: "bug", color: "#d73a4a", description: "Broken" }], milestone: { name: "v1", dueDate: "2026-02-01", closed: true } }),
+      issue(2, { parentExternalId: "1" }),
+      issue(3, { labels: [{ name: "plain" }], startDate: "2026-01-10", dueDate: "2026-01-20", estimatedHours: 3 }),
+    ], [comment(1, 11, day(2)), comment(1, 12, day(6))]);
+    expect(report).toMatchObject({ issues: 3, created: 3, commentsCreated: 2, parentsSet: 1, labelsCreated: 2, milestonesCreated: 1, skippedOverThere: 1 });
+
+    const p = await w.project();
+    expect(p).toMatchObject({ name: "acme/app", mirror: { system: "fake", sourceUrl: BASE, lastSyncedAt: w.NOW } });
+    const [first, second, third] = await w.list();
+    expect(first).toMatchObject({ statusId: w.seed.statusIds.done, external: { system: "fake", key: "#1", url: `${BASE}/issues/1` } });
+    expect(first!.labels!.map((l) => [l.name, l.color])).toEqual([["bug", "#d73a4a"]]);
+    expect(first!.milestone).toMatchObject({ name: "v1", status: "closed" });
+    expect(second!.statusId).toBe(w.seed.statusIds.todo);
+    expect(second!.parent!.id).toBe(first!.id);
+    expect(third!.labels!.map((l) => l.color)).toEqual(["#ededed"]);
+    expect(third!.schedule).toMatchObject({ startDate: "2026-01-10", dueDate: "2026-01-20" });
+    expect(third!.estimation!.estimatedHours).toBe(3);
+
+    expect((await w.history(first!.id)).map((h) => h.occurredAt)).toEqual([at(1), at(5)]);
+    expect((await w.commentsOf(first!.id)).map((c) => c.occurredAt)).toEqual([at(2), at(6)]);
+    const created = await w.db.selectFrom("activity_entries").select("occurred_at").where("target_id", "=", first!.id).where("action", "=", "created").executeTakeFirst();
+    expect(created!.occurred_at).toBe(at(1));
+    expect(await w.syncRuns()).toMatchObject([{ outcome: "succeeded", cursor: "cursor-1", occurredAt: w.NOW, report: { created: 3 } }]);
+    await w.db.destroy();
+  });
+
+  it("leaves a project nobody else can write to", async () => {
+    const w = await world();
+    await w.run([issue(1)]);
+    const [first] = await w.list();
+    await expect(w.b.createComment({ actorId: w.A, issueId: first!.id, body: "by hand" })).rejects.toBeInstanceOf(MirrorReadOnlyError);
+    await expect(w.b.updateIssue({ actorId: w.A, issueId: first!.id, subject: "by hand" })).rejects.toBeInstanceOf(MirrorReadOnlyError);
+    await w.db.destroy();
+  });
+
+  it("refuses a project that is not a mirror, another source's mirror, and a mapping to an unknown user", async () => {
+    const w = await world();
+    await expect(w.run([issue(1)], [], { project: "default" })).rejects.toThrow(/exists and is not a mirror/);
+    await expect(w.run([issue(1)], [], { userMap: { octo: "nobody" } })).rejects.toThrow(/No stamm user with login "nobody"/);
+    expect(await w.b.getProjectByIdentifier({ actorId: w.A, identifier: "app" })).toBeNull();
+    await w.run([issue(1)]);
+    await expect(w.run([issue(1)], [], { source: "acme/other" })).rejects.toThrow(/mirrors https:\/\/tracker.example\/acme\/app, not/);
+    await w.db.destroy();
+  });
+
+  it("writes nothing on a dry run, and reports what a real run would do", async () => {
+    const w = await world();
+    const dry = await w.run([issue(1)], [comment(1, 11, day(2))], { dryRun: true });
+    expect(dry.report).toMatchObject({ created: 1, commentsCreated: 1 });
+    expect(await w.b.getProjectByIdentifier({ actorId: w.A, identifier: "app" })).toBeNull();
+    expect((await w.b.listUsers({ actorId: w.A, pagination: { limit: 100 } })).items.map((u) => u.login)).not.toContain("fake-sync");
+
+    await w.run([issue(1)], [comment(1, 11, day(2))]);
+    const again = await w.run([issue(1, { title: "Renamed" })], [comment(1, 11, day(2), { body: "Edited" })], { dryRun: true });
+    expect(again.report).toMatchObject({ created: 0, updated: 1, commentsUpdated: 1 });
+    expect((await w.list())[0]!.subject).toBe("Issue 1");
+    expect(await w.syncRuns()).toHaveLength(1);
+    await w.db.destroy();
+  });
+});
+
+describe("who wrote what", () => {
+  it("names an unmapped author in the text and writes a mapped one as their user here", async () => {
+    const w = await world();
+    const result = await w.run(
+      [issue(1, { assignees: ["Me", "octo"] }), issue(2, { author: "Me" })],
+      [comment(1, 11, day(2), { author: "Me" }), comment(1, 12, day(3), { author: "ghost" })],
+      { userMap: { me: "member" } },
+    );
+    const [first, second] = await w.list();
+    expect(first!.description).toBe(`> [#1](${BASE}/issues/1) by octo\n\nBody 1`);
+    expect(first!.assignees!.map((u) => u.id)).toEqual([w.seed.memberId]);
+    expect(second!.authorId).toBe(w.seed.memberId);
+    expect(second!.description).toBe("Body 2");
+    const [byMe, byGhost] = await w.commentsOf(first!.id);
+    expect(byMe).toMatchObject({ authorId: w.seed.memberId, body: `> [Fake comment](${BASE}/issues/1#note-11)\n\nComment 11` });
+    expect(byGhost!.body).toBe(`> [Fake comment](${BASE}/issues/1#note-12) by ghost\n\nComment 12`);
+    expect(result.unmappedAuthors).toEqual({ octo: 1, ghost: 1 });
+    expect(result.unmappedAssignees).toEqual({ octo: 1 });
+    await w.db.destroy();
+  });
+
+  it("keeps a mapping once given", async () => {
+    const w = await world();
+    await w.run([issue(1, { author: "Me" })], [], { userMap: { Me: "member" } });
+    const { report } = await w.run([issue(1, { author: "Me" }), issue(2, { author: "me" })]);
+    expect(report).toMatchObject({ created: 1, unchanged: 1 });
+    expect((await w.list()).map((i) => i.authorId)).toEqual([w.seed.memberId, w.seed.memberId]);
+    await w.db.destroy();
+  });
+
+  it("does not take a login over there for the user of the same name here", async () => {
+    const w = await world();
+    await w.run([issue(1, { author: "member" })]);
+    expect((await w.list())[0]!.authorId).not.toBe(w.seed.memberId);
+    await w.db.destroy();
+  });
+
+  it("notifies nobody, even when a text mentions a member", async () => {
+    const w = await world();
+    await w.run([issue(1)], [comment(1, 11, day(2), { body: "ping @member" })], { userMap: { someone: "member" } });
+    expect((await w.b.listNotifications({ actorId: w.seed.memberId, pagination: { limit: 10 } })).items).toEqual([]);
+    await w.db.destroy();
+  });
+});
+
+describe("a later run", () => {
+  it("reads from where the last good run ended, changes nothing when nothing changed, and takes the same change twice", async () => {
+    const w = await world();
+    const c = comment(1, 11, day(2));
+    await w.run([issue(1), issue(2)], [c]);
+    const before = JSON.stringify([await w.list(), await w.commentsOf((await w.list())[0]!.id), await w.history((await w.list())[0]!.id)]);
+    expect((await w.run([issue(1), issue(2), issue(2)], [c, c])).report).toMatchObject({ issues: 2, existing: 2, created: 0, updated: 0, unchanged: 2, commentsCreated: 0, commentsUpdated: 0 });
+    expect(JSON.stringify([await w.list(), await w.commentsOf((await w.list())[0]!.id), await w.history((await w.list())[0]!.id)]) === before).toBe(true);
+    await w.run([], [], { full: true });
+    expect(w.asked).toEqual([undefined, "cursor-1", undefined]);
+    await w.db.destroy();
+  });
+
+  it("takes over what changed over there: text, labels, people, dates, comments, and open or closed", async () => {
+    const w = await world();
+    const c = comment(1, 11, day(2));
+    await w.run([issue(1), issue(2)], [c], { userMap: { me: "member" } });
+    const { report } = await w.run(
+      [issue(1, { title: "Renamed", updatedAt: day(9), status: { closed: true }, closedAt: day(9), labels: [{ name: "bug" }], assignees: ["me"], dueDate: "2026-03-01", estimatedHours: 5 }), issue(2), issue(3)],
+      [{ ...c, body: "Edited", updatedAt: day(8) }, comment(1, 12, day(8))],
+    );
+    expect(report).toMatchObject({ created: 1, updated: 1, unchanged: 1, commentsCreated: 1, commentsUpdated: 1 });
+    const [first] = await w.list();
+    expect(first).toMatchObject({ subject: "Renamed", statusId: w.seed.statusIds.done });
+    expect(first!.labels!.map((l) => l.name)).toEqual(["bug"]);
+    expect(first!.assignees!.map((u) => u.id)).toEqual([w.seed.memberId]);
+    expect(first!.schedule!.dueDate).toBe("2026-03-01");
+    expect(first!.estimation!.estimatedHours).toBe(5);
+    expect((await w.commentsOf(first!.id)).map((x) => x.body.split("\n\n")[1])).toEqual(["Edited", "Comment 12"]);
+    expect((await w.history(first!.id)).map((h) => h.occurredAt)).toEqual([at(1), at(9)]);
+
+    await w.run([issue(1, { title: "Renamed", updatedAt: day(12), labels: [{ name: "bug" }], assignees: ["me"], dueDate: "2026-03-01", estimatedHours: 5 })]);
+    expect((await w.list())[0]!.statusId).toBe(w.seed.statusIds.todo);
+    expect((await w.history(first!.id)).map((h) => h.occurredAt)).toEqual([at(1), at(9), at(12)]);
+    await w.db.destroy();
+  });
+
+  it("takes a comment whose issue did not change, and skips one whose issue it never saw", async () => {
+    const w = await world();
+    await w.run([issue(1)], [comment(1, 11, day(2))]);
+    const { report } = await w.run([], [comment(1, 12, day(3)), comment(1, 11, day(2), { body: "Edited", updatedAt: day(4) }), comment(99, 13, day(3))]);
+    expect(report).toMatchObject({ issues: 0, commentsCreated: 1, commentsUpdated: 1, commentsSkipped: 1 });
+    expect((await w.commentsOf((await w.list())[0]!.id)).map((x) => x.body.split("\n\n")[1])).toEqual(["Edited", "Comment 12"]);
+    await w.db.destroy();
+  });
+
+  it("gives a child that changed alone the parent copied earlier, and counts a parent it never saw", async () => {
+    const w = await world();
+    await w.run([issue(1), issue(2)]);
+    const first = await w.run([issue(2, { parentExternalId: "1", updatedAt: day(4) }), issue(3, { parentExternalId: "77" })]);
+    expect(first.report).toMatchObject({ parentsSet: 1, parentsMissing: 1 });
+    const [parent, child] = await w.list();
+    expect(child!.parent!.id).toBe(parent!.id);
+    expect((await w.run([issue(2, { parentExternalId: "1", updatedAt: day(4) })])).report).toMatchObject({ parentsSet: 0, unchanged: 1 });
+    await w.db.destroy();
+  });
+});
+
+describe("a run that fails", () => {
+  it("part way keeps what it wrote, records no cursor, and is made good by the next run from the last good cursor", async () => {
+    const w = await world();
+    await w.run([issue(1)]);
+    const tooLong = "x".repeat(200_001);
+    await expect(w.run([issue(2), issue(3, { body: tooLong }), issue(4)])).rejects.toThrow();
+    expect((await w.list()).map((i) => i.subject)).toEqual(["Issue 1", "Issue 2"]);
+    const [failed, good] = await w.syncRuns();
+    expect(failed).toMatchObject({ outcome: "failed" });
+    expect(failed).not.toHaveProperty("cursor");
+    expect(failed!.error).toBeTruthy();
+    expect((await w.project()).mirror!.lastSyncedAt).toBe(good!.occurredAt);
+
+    const { report } = await w.run([issue(2), issue(3), issue(4)]);
+    expect(w.asked).toEqual([undefined, "cursor-1", "cursor-1"]);
+    expect(report).toMatchObject({ created: 2, unchanged: 1 });
+    expect((await w.list()).map((i) => i.subject)).toEqual(["Issue 1", "Issue 2", "Issue 3", "Issue 4"]);
+    await w.db.destroy();
+  });
+
+  it("while reading is recorded too, with why", async () => {
+    const w = await world();
+    await w.run([issue(1)]);
+    await expect(w.runUnreadable("rate limited")).rejects.toThrow("rate limited");
+    expect((await w.syncRuns())[0]).toMatchObject({ outcome: "failed", error: "rate limited" });
+    // Before there is a mirror there is nothing to record it on, and nothing is made.
+    await expect(w.runUnreadable("rate limited", { project: "fresh" })).rejects.toThrow("rate limited");
+    expect(await w.b.getProjectByIdentifier({ actorId: w.A, identifier: "fresh" })).toBeNull();
+    await w.db.destroy();
+  });
+});
+
+describe("a system with statuses, trackers and priorities of its own", () => {
+  const NEW = { name: "New", closed: false }, DOING = { name: "In Progress", closed: false }, CLOSED = { name: "Closed", closed: true };
+  const tracked = (over: Partial<Issue> = {}) => issue(1, {
+    type: { name: "Feature" }, priority: { name: "Urgent" }, status: CLOSED, initialStatus: NEW, closedAt: day(7), updatedAt: day(7),
+    statusChanges: [{ at: day(3), status: DOING }, { at: day(7), status: CLOSED }], ...over,
+  });
+
+  it("gets the statuses it lacks, and every change of status at the time it happened, between the comments", async () => {
+    const w = await world();
+    const { report } = await w.run([tracked()], [comment(1, 11, day(2)), comment(1, 12, day(5))]);
+    expect(report).toMatchObject({ statusesCreated: 2, issueTypesCreated: 1, prioritiesCreated: 1 });
+    const names = await w.statusNames();
+    const statuses = (await w.b.listStatuses({ actorId: w.A, pagination: { limit: 100 } })).items;
+    expect(statuses.filter((s) => ["New", "Closed"].includes(s.name)).map((s) => `${s.name} ${s.category}`).sort()).toEqual(["Closed done", "New todo"]);
+    const [first] = await w.list();
+    expect((await w.history(first!.id)).map((h) => [names.get(h.toStatusId), h.occurredAt])).toEqual([["New", at(1)], ["In Progress", at(3)], ["Closed", at(7)]]);
+    expect((await w.b.getIssueType({ actorId: w.A, issueTypeId: first!.issueTypeId })).name).toBe("Feature");
+    expect((await w.b.getPriority({ actorId: w.A, priorityId: first!.priorityId })).name).toBe("Urgent");
+
+    // The whole history comes again with every change: only what is new is written.
+    expect((await w.run([tracked()])).report).toMatchObject({ unchanged: 1, statusesCreated: 0 });
+    const REOPENED = { name: "Reopened", closed: false };
+    const later = tracked({ status: REOPENED, updatedAt: day(9), priority: { name: "Low" }, statusChanges: [{ at: day(3), status: DOING }, { at: day(7), status: CLOSED }, { at: day(9), status: REOPENED }] });
+    expect((await w.run([later])).report).toMatchObject({ updated: 1, statusesCreated: 1 });
+    const after = await w.statusNames();
+    expect((await w.history(first!.id)).map((h) => [after.get(h.toStatusId), h.occurredAt])).toEqual([["New", at(1)], ["In Progress", at(3)], ["Closed", at(7)], ["Reopened", at(9)]]);
+    expect((await w.b.getPriority({ actorId: w.A, priorityId: (await w.list())[0]!.priorityId })).name).toBe("Low");
+    await w.db.destroy();
+  });
+
+  it("makes an open issue in the status it has when no history is given, and closes a closed one when it was closed", async () => {
+    const w = await world();
+    await w.run([issue(1, { status: DOING }), issue(2, { status: CLOSED, closedAt: day(4) })]);
+    const names = await w.statusNames();
+    const [open, closed] = await w.list();
+    expect((await w.history(open!.id)).map((h) => names.get(h.toStatusId))).toEqual(["In Progress"]);
+    expect((await w.history(closed!.id)).map((h) => [names.get(h.toStatusId), h.occurredAt])).toEqual([["To Do", at(2)], ["Closed", at(4)]]);
+    await w.db.destroy();
+  });
+});
