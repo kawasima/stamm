@@ -331,6 +331,11 @@ export interface Database {
   issue_board_positions: IssueBoardPositionsTable;
   issue_schedule_changes: IssueScheduleChangesTable;
   issue_estimation_changes: IssueEstimationChangesTable;
+  project_mirrors: ProjectMirrorsTable;
+  external_issues: ExternalIssuesTable;
+  external_comments: ExternalCommentsTable;
+  external_users: ExternalUsersTable;
+  sync_runs: SyncRunsTable;
 }
 
 export interface IssueScheduleChangesTable {
@@ -404,4 +409,18 @@ export interface IssueBoardPositionsTable {
   view_id: string;
   issue_id: string;
   position: number;
+}
+
+export interface ProjectMirrorsTable { id: string; project_id: string; system: string; source_url: string; sync_user_id: string }
+export interface ExternalIssuesTable { id: string; mirror_id: string; issue_id: string; external_id: string; external_key: string; external_url: string }
+export interface ExternalCommentsTable { id: string; mirror_id: string; comment_id: string; external_id: string; external_url: string }
+export interface ExternalUsersTable { id: string; mirror_id: string; external_login: string; user_id: string }
+export interface SyncRunsTable {
+  id: string;
+  mirror_id: string;
+  occurred_at: string;
+  outcome: string;
+  cursor: string | null;
+  report: string; // JSON text: Record<string, number>
+  error: string | null;
 }

@@ -16,6 +16,7 @@ import * as projectCoc0013 from "./migrations/0013_project_code_of_conduct.js";
 import * as completeHistory0014 from "./migrations/0014_complete_issue_history.js";
 import * as foreignKeys0015 from "./migrations/0015_foreign_keys.js";
 import * as idLists0016 from "./migrations/0016_id_lists.js";
+import * as mirrors0017 from "./migrations/0017_mirrors.js";
 
 /** All migrations in order, keyed by a sortable name. */
 const MIGRATIONS: Record<string, Migration> = {
@@ -35,6 +36,7 @@ const MIGRATIONS: Record<string, Migration> = {
   "0014_complete_issue_history": completeHistory0014,
   "0015_foreign_keys": foreignKeys0015,
   "0016_id_lists": idLists0016,
+  "0017_mirrors": mirrors0017,
 };
 
 class StaticMigrationProvider implements MigrationProvider {
