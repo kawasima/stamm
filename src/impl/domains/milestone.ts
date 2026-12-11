@@ -24,8 +24,10 @@ export function milestoneBehaviors(ctx: Ctx): Pick<Behaviors, MilestoneMethods> 
     if (!row) throw new NotFoundError("Milestone", id);
     return codec.decode(row);
   };
-  const save = async (m: MilestoneT): Promise<MilestoneT> => {
-    await db.updateTable("milestones").set(codec.encode(m) as never).where("id", "=", m.id).execute();
+  /** Write `m`; the fields named in `cleared` become empty, which a value left out would not. */
+  const save = async (m: MilestoneT, cleared: string[] = []): Promise<MilestoneT> => {
+    const emptied = Object.fromEntries(cleared.map((f) => [f.replace(/[A-Z]/g, (c) => `_${c.toLowerCase()}`), null]));
+    await db.updateTable("milestones").set({ ...emptied, ...codec.encode(m) } as never).where("id", "=", m.id).execute();
     return m;
   };
 
@@ -49,11 +51,16 @@ export function milestoneBehaviors(ctx: Ctx): Pick<Behaviors, MilestoneMethods> 
     updateMilestone: async (args) => {
       const m = await load(args.milestoneId);
       await asMissing("Milestone", m.id, () => assertCanWrite(ctx, m.projectId, args.actorId, "milestone.manage"));
-      const patch: Record<string, unknown> = {};
+      const next: Record<string, unknown> = { ...m };
+      const cleared: string[] = [];
       for (const f of ["name", "description", "startDate", "dueDate", "releaseDate", "sortOrder"] as const) {
-        if ((args as Record<string, unknown>)[f] !== undefined) patch[f] = (args as Record<string, unknown>)[f];
+        const v = (args as Record<string, unknown>)[f];
+        if (v === null) {
+          delete next[f];
+          cleared.push(f);
+        } else if (v !== undefined) next[f] = v;
       }
-      return save(Milestone.parse({ ...m, ...patch }));
+      return save(Milestone.parse(next), cleared);
     },
 
     deleteMilestone: async ({ actorId, milestoneId }) => {

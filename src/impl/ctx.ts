@@ -22,7 +22,8 @@ export interface Ctx {
   silent?: boolean;
   /**
    * This caller is the sync: it may write into mirrored projects, which nobody
-   * else can. Set only in-process; no transport can ask for it.
+   * else can, and whoever it writes as acts as a global admin. Set only
+   * in-process; no transport can ask for it.
    */
   sync?: boolean;
 }

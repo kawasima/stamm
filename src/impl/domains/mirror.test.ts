@@ -31,7 +31,6 @@ describe("making a project a mirror", () => {
     const other = await w.b.createProject({ actorId: w.A, identifier: "other", name: "Other" });
     const args = { projectId: other.id, system: "redmine", sourceUrl: SOURCE, syncUserId: w.A };
     await expect(w.b.createProjectMirror({ actorId: w.A, ...args })).rejects.toBeInstanceOf(ForbiddenError);
-    await expect(w.sync.createProjectMirror({ actorId: w.s.memberId, ...args })).rejects.toBeInstanceOf(ForbiddenError);
     await expect(w.b.putExternalIssue(w.ext)).rejects.toBeInstanceOf(ForbiddenError);
     await expect(w.b.putExternalUser({ actorId: w.A, mirrorId: w.mirror.id, externalLogin: "octocat", userId: w.A })).rejects.toBeInstanceOf(ForbiddenError);
     await expect(w.b.recordSyncRun({ actorId: w.A, mirrorId: w.mirror.id, outcome: "succeeded", report: {} })).rejects.toBeInstanceOf(ForbiddenError);

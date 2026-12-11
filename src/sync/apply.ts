@@ -1,6 +1,6 @@
 import type { Behaviors } from "../mcp/behaviors.js";
 import type { ExternalIssue, ProjectMirror } from "../schema/index.js";
-import { SourceChanges, type Connector, type SourceChangesInput, type SourceComment, type SourceIssue, type SourceStatus } from "./model.js";
+import { SourceChanges, type Connector, type SourceChangesInput, type SourceComment, type SourceIssue, type SourceLabel, type SourceMilestone, type SourceStatus } from "./model.js";
 
 export interface SyncDeps {
   /** Behaviors that write as the sync and notify nobody (`sync` and `silent` in CtxOptions). */
@@ -59,6 +59,25 @@ const unique = <T>(xs: T[]): T[] => [...new Set(xs)];
 /** The last of each id, in the order they first came. */
 const lastOfEach = <T extends { externalId: string }>(xs: T[]): T[] => [...new Map(xs.map((x) => [x.externalId, x])).values()];
 
+/** Not there, null and empty are all nothing. */
+const nothing = (v: unknown): boolean => v === undefined || v === null || v === "";
+/** Of `want`, the fields `have` holds otherwise. */
+const differing = <T extends Record<string, unknown>>(want: T, have: object): Partial<T> =>
+  Object.fromEntries(Object.entries(want).filter(([k, v]) => {
+    const h = (have as Record<string, unknown>)[k];
+    return nothing(v) ? !nothing(h) : v !== h;
+  })) as Partial<T>;
+/** `fields` without the ones that hold nothing, for a call that makes something. */
+const present = <T extends Record<string, unknown>>(fields: T): { [K in keyof T]?: Exclude<T[K], null | undefined> } =>
+  Object.fromEntries(Object.entries(fields).filter(([, v]) => !nothing(v))) as { [K in keyof T]?: Exclude<T[K], null | undefined> };
+/** Write the fields of `want` that `have` holds otherwise, if any; whether there were. */
+async function bringUpToDate<T extends Record<string, unknown>>(want: T, have: object, write: (patch: Partial<T>) => Promise<unknown>): Promise<boolean> {
+  const patch = differing(want, have);
+  if (Object.keys(patch).length === 0) return false;
+  await write(patch);
+  return true;
+}
+
 async function adminOf(b: Behaviors) {
   const users = await all((pagination) => b.listUsers({ actorId: SYSTEM, pagination }));
   const admin = users.find((u) => u.kind === "admin");
@@ -96,7 +115,6 @@ export async function applyChanges(deps: SyncDeps, from: MirrorSource, target: S
   const report: Record<string, number> = {
     issues: issues.length, existing: 0, created: 0, updated: 0, unchanged: 0,
     commentsCreated: 0, commentsUpdated: 0, commentsSkipped: 0,
-    labelsCreated: 0, milestonesCreated: 0, statusesCreated: 0, issueTypesCreated: 0, prioritiesCreated: 0,
     parentsSet: 0, parentsRemoved: 0, parentsMissing: 0,
   };
   const unmappedAuthors: Record<string, number> = {};
@@ -138,6 +156,7 @@ export async function applyChanges(deps: SyncDeps, from: MirrorSource, target: S
     await b.putExternalUser({ actorId: A, mirrorId, externalLogin, userId });
     mapped.set(externalLogin, userId);
   }
+  // Members, so that they read the mirror and can be assigned in it.
   const members = new Set((await all((pagination) => b.listProjectMembers({ actorId: A, projectId, pagination }))).map((m) => m.userId));
   for (const userId of unique([syncUserId, ...mapped.values()])) {
     if (!members.has(userId)) await b.addProjectMember({ actorId: A, projectId, userId, roleIds: [role.id] });
@@ -149,24 +168,44 @@ export async function applyChanges(deps: SyncDeps, from: MirrorSource, target: S
   }
   for (const c of comments) if (!mapped.has(lower(c.author))) bump(unmappedAuthors, c.author);
 
-  // --- What issues are made of: statuses, types, priorities, labels, milestones ---
+  // --- What issues name: statuses, types, priorities, labels, milestones ---
+  /**
+   * Each thing named over there is found here by its name, in any case; made when
+   * it is not, and brought up to date by `update` when there is one. Counted as
+   * `<kind>Created` and `<kind>Updated`. Returns the id here of each lower-cased name.
+   */
+  const byName = async <H extends { id: string; name: string }, W extends { name: string }>(
+    kind: string, here: H[], named: W[], create: (w: W) => Promise<{ id: string }>, update?: (h: H, w: W) => Promise<boolean>,
+  ): Promise<Map<string, string>> => {
+    report[`${kind}Created`] = 0;
+    if (update) report[`${kind}Updated`] = 0;
+    const found = new Map(here.map((h) => [lower(h.name), h]));
+    const ids = new Map(here.map((h) => [lower(h.name), h.id]));
+    for (const w of new Map(named.map((w) => [lower(w.name), w])).values()) {
+      const h = found.get(lower(w.name));
+      if (!h) {
+        ids.set(lower(w.name), (await create(w)).id);
+        report[`${kind}Created`]!++;
+      } else if (update && (await update(h, w))) report[`${kind}Updated`]!++;
+    }
+    return ids;
+  };
+
   const statuses = (await all((pagination) => b.listStatuses({ actorId: A, pagination }))).sort((x, y) => x.sortOrder - y.sortOrder);
   const todo = statuses.find((s) => s.category === "todo");
   const done = statuses.find((s) => s.category === "done");
   if (!todo || !done) throw new Error("Need a to-do status and a done status");
-  const isDone = new Set(statuses.filter((s) => s.category === "done").map((s) => s.id));
-  const statusByName = new Map(statuses.map((s) => [lower(s.name), s.id]));
-  const namedStatuses = issues.flatMap((i) => [i.status, ...(i.initialStatus ? [i.initialStatus] : []), ...(i.statusChanges ?? []).map((c) => c.status)]).filter((s) => s.name);
   let order = Math.max(...statuses.map((s) => s.sortOrder));
-  for (const s of namedStatuses) {
-    if (statusByName.has(lower(s.name!))) continue;
-    const made = await b.createStatus({ actorId: A, name: s.name!, category: s.closed ? "done" : "todo", sortOrder: ++order });
+  const named = issues
+    .flatMap((i) => [i.status, ...(i.initialStatus ? [i.initialStatus] : []), ...(i.statusChanges ?? []).map((c) => c.status)])
+    .flatMap((s) => (s.name ? [{ name: s.name, closed: s.closed }] : []));
+  const statusIds = await byName("statuses", [...statuses], named, async (s) => {
+    const made = await b.createStatus({ actorId: A, name: s.name, category: s.closed ? "done" : "todo", sortOrder: ++order });
     statuses.push(made);
-    statusByName.set(lower(made.name), made.id);
-    if (made.category === "done") isDone.add(made.id);
-    report.statusesCreated!++;
-  }
-  const statusOf = (s: SourceStatus): string => (s.name ? statusByName.get(lower(s.name))! : s.closed ? done.id : todo.id);
+    return made;
+  });
+  const isDone = new Set(statuses.filter((s) => s.category === "done").map((s) => s.id));
+  const statusOf = (s: SourceStatus): string => (s.name ? statusIds.get(lower(s.name))! : s.closed ? done.id : todo.id);
   const isIn = (statusId: string, s: SourceStatus): boolean => (s.name ? statusId === statusOf(s) : isDone.has(statusId) === s.closed);
 
   const types = await all((pagination) => b.listIssueTypes({ actorId: A, pagination }));
@@ -174,51 +213,31 @@ export async function applyChanges(deps: SyncDeps, from: MirrorSource, target: S
   const defaultType = types[0];
   const defaultPriority = priorities[0];
   if (!defaultType || !defaultPriority) throw new Error("Need an issue type and a priority");
-  const typeByName = new Map(types.map((t) => [lower(t.name), t.id]));
-  const priorityByName = new Map(priorities.map((p) => [lower(p.name), p.id]));
-  for (const i of issues) {
-    if (i.type && !typeByName.has(lower(i.type.name))) {
-      typeByName.set(lower(i.type.name), (await b.createIssueType({ actorId: A, name: i.type.name })).id);
-      report.issueTypesCreated!++;
-    }
-    if (i.priority && !priorityByName.has(lower(i.priority.name))) {
-      priorityByName.set(lower(i.priority.name), (await b.createPriority({ actorId: A, name: i.priority.name })).id);
-      report.prioritiesCreated!++;
-    }
-  }
-  const typeOf = (i: SourceIssue): string | undefined => (i.type ? typeByName.get(lower(i.type.name)) : undefined);
-  const priorityOf = (i: SourceIssue): string | undefined => (i.priority ? priorityByName.get(lower(i.priority.name)) : undefined);
+  const typeIds = await byName("issueTypes", types, issues.flatMap((i) => (i.type ? [i.type] : [])), (t) => b.createIssueType({ actorId: A, name: t.name }));
+  const priorityIds = await byName("priorities", priorities, issues.flatMap((i) => (i.priority ? [i.priority] : [])), (p) => b.createPriority({ actorId: A, name: p.name }));
 
-  const labelsHere = new Map((await all((pagination) => b.listLabels({ actorId: A, projectId, pagination }))).map((l) => [l.name, l]));
-  const labelId = new Map([...labelsHere].map(([name, l]) => [name, l.id]));
-  for (const l of new Map(issues.flatMap((i) => i.labels).map((l) => [l.name, l])).values()) {
-    const here = labelsHere.get(l.name);
-    if (here) {
-      // A label's colour and description are told with every issue that carries it; take them when given.
-      const patch = { ...(l.color && l.color.toLowerCase() !== here.color.toLowerCase() ? { color: l.color } : {}), ...(l.description && l.description !== here.description ? { description: l.description } : {}) };
-      if (Object.keys(patch).length > 0) await b.updateLabel({ actorId: A, labelId: here.id, ...patch });
-      continue;
-    }
-    const made = await b.createLabel({ actorId: A, projectId, name: l.name, color: l.color ?? DEFAULT_LABEL_COLOR, ...(l.description ? { description: l.description } : {}) });
-    labelId.set(l.name, made.id);
-    report.labelsCreated!++;
-  }
-  const milestonesHere = new Map((await all((pagination) => b.listMilestones({ actorId: A, projectId, pagination }))).map((m) => [m.name, m]));
-  const milestoneId = new Map([...milestonesHere].map(([name, m]) => [name, m.id]));
-  for (const m of new Map(issues.flatMap((i) => (i.milestone ? [i.milestone] : [])).map((m) => [m.name, m])).values()) {
-    const here = milestonesHere.get(m.name);
-    if (here) {
-      const patch = { ...(m.description && m.description !== here.description ? { description: m.description } : {}), ...(m.dueDate && m.dueDate !== here.dueDate ? { dueDate: m.dueDate } : {}) };
-      if (Object.keys(patch).length > 0) await b.updateMilestone({ actorId: A, milestoneId: here.id, ...patch });
-      if (m.closed && here.status !== "closed") await b.closeMilestone({ actorId: A, milestoneId: here.id });
-      if (!m.closed && here.status === "closed") await b.reopenMilestone({ actorId: A, milestoneId: here.id });
-      continue;
-    }
-    const made = await b.createMilestone({ actorId: A, projectId, name: m.name, ...(m.description ? { description: m.description } : {}), ...(m.dueDate ? { dueDate: m.dueDate } : {}) });
-    if (m.closed) await b.closeMilestone({ actorId: A, milestoneId: made.id });
-    milestoneId.set(m.name, made.id);
-    report.milestonesCreated!++;
-  }
+  const labelFields = (l: SourceLabel) => ({ color: l.color ?? DEFAULT_LABEL_COLOR, description: l.description ?? "" });
+  const labelIds = await byName(
+    "labels", await all((pagination) => b.listLabels({ actorId: A, projectId, pagination })), issues.flatMap((i) => i.labels),
+    (l) => b.createLabel({ actorId: A, projectId, name: l.name, ...labelFields(l) }),
+    (here, l) => bringUpToDate(labelFields(l), here, (patch) => b.updateLabel({ actorId: A, labelId: here.id, ...patch })),
+  );
+  const milestoneFields = (m: SourceMilestone) => ({ description: m.description ?? "", dueDate: m.dueDate ?? null });
+  const milestoneIds = await byName(
+    "milestones", await all((pagination) => b.listMilestones({ actorId: A, projectId, pagination })), issues.flatMap((i) => (i.milestone ? [i.milestone] : [])),
+    async (m) => {
+      const made = await b.createMilestone({ actorId: A, projectId, name: m.name, ...present(milestoneFields(m)) });
+      if (m.closed) await b.closeMilestone({ actorId: A, milestoneId: made.id });
+      return made;
+    },
+    async (here, m) => {
+      const changed = await bringUpToDate(milestoneFields(m), here, (patch) => b.updateMilestone({ actorId: A, milestoneId: here.id, ...patch }));
+      if (m.closed === (here.status === "closed")) return changed;
+      if (m.closed) await b.closeMilestone({ actorId: A, milestoneId: here.id });
+      else await b.reopenMilestone({ actorId: A, milestoneId: here.id });
+      return true;
+    },
+  );
 
   // --- What is already here ---
   const known = new Map<string, ExternalIssue>((await all((pagination) => b.listExternalIssues({ actorId: A, mirrorId, pagination }))).map((e) => [e.externalId, e]));
@@ -227,9 +246,9 @@ export async function applyChanges(deps: SyncDeps, from: MirrorSource, target: S
   for (const c of comments) commentsOf.set(c.issueExternalId, [...(commentsOf.get(c.issueExternalId) ?? []), c]);
 
   // --- Texts. An unmapped author is named in the text, without "@", so it is not a mention. ---
-  const descriptionOf = (i: SourceIssue): string | undefined => {
+  const descriptionOf = (i: SourceIssue): string => {
     const body = i.body ?? "";
-    if (mapped.has(lower(i.author))) return body || undefined;
+    if (mapped.has(lower(i.author))) return body;
     return `> [${i.key}](${i.url}) by ${i.author}\n\n${body}`.trimEnd();
   };
   const commentBodyOf = (c: SourceComment): string => {
@@ -239,18 +258,18 @@ export async function applyChanges(deps: SyncDeps, from: MirrorSource, target: S
 
   /** Comments of one issue, oldest first. `before` runs ahead of each, with the time it was written. */
   const writeComments = async (t: Behaviors, issueId: string, isNew: boolean, ofIssue: SourceComment[], before?: (at: string) => Promise<void>): Promise<void> => {
-    const present = new Map<string, { id: string; body: string; authorId: string }>();
+    const copied = new Map<string, { id: string; body: string }>();
     if (!isNew && ofIssue.length > 0) {
       const refs = await all((pagination) => t.listExternalComments({ actorId: A, mirrorId, issueId, pagination }));
       if (refs.length > 0) {
         const byId = new Map((await all((pagination) => t.listComments({ actorId: A, issueId, pagination }))).map((c) => [c.id, c]));
-        for (const r of refs) if (byId.has(r.commentId)) present.set(r.externalId, byId.get(r.commentId)!);
+        for (const r of refs) if (byId.has(r.commentId)) copied.set(r.externalId, byId.get(r.commentId)!);
       }
     }
     for (const c of ofIssue) {
       await before?.(iso(c.createdAt));
       const body = commentBodyOf(c);
-      const have = present.get(c.externalId);
+      const have = copied.get(c.externalId);
       if (!have) {
         setClock(iso(c.createdAt));
         const made = await t.createComment({ issueId, actorId: userFor(c.author), body });
@@ -258,8 +277,7 @@ export async function applyChanges(deps: SyncDeps, from: MirrorSource, target: S
         report.commentsCreated!++;
       } else if (have.body !== body) {
         setClock(iso(c.updatedAt));
-        // As the admin: whoever wrote it may have left the project since.
-        await t.updateComment({ actorId: A, commentId: have.id, body });
+        await t.updateComment({ actorId: syncUserId, commentId: have.id, body });
         report.commentsUpdated!++;
       }
     }
@@ -269,11 +287,14 @@ export async function applyChanges(deps: SyncDeps, from: MirrorSource, target: S
   const parentWas = new Map<string, string | undefined>();
   for (const i of issues) {
     const ref = known.get(i.externalId);
-    const typeId = typeOf(i);
-    const priorityId = priorityOf(i);
-    const labelIds = unique(i.labels.map((l) => labelId.get(l.name)!));
-    const milestone = i.milestone ? milestoneId.get(i.milestone.name) : undefined;
-    const description = descriptionOf(i);
+    const fields = {
+      subject: i.title, description: descriptionOf(i),
+      issueTypeId: i.type ? typeIds.get(lower(i.type.name))! : defaultType.id,
+      priorityId: i.priority ? priorityIds.get(lower(i.priority.name))! : defaultPriority.id,
+    };
+    const schedule = { startDate: i.startDate ?? null, dueDate: i.dueDate ?? null };
+    const labelIdsOf = unique(i.labels.map((l) => labelIds.get(lower(l.name))!));
+    const milestone = i.milestone ? milestoneIds.get(lower(i.milestone.name)) : undefined;
     const assigneeIds = unique(i.assignees.flatMap((a) => mapped.get(lower(a)) ?? []));
 
     await atomically(async (t) => {
@@ -286,11 +307,9 @@ export async function applyChanges(deps: SyncDeps, from: MirrorSource, target: S
         const initial = i.initialStatus ?? (i.statusChanges?.length || i.status.closed ? { closed: false } : i.status);
         setClock(iso(i.createdAt));
         const made = await t.createIssue({
-          actorId: userFor(i.author), projectId, issueTypeId: typeId ?? defaultType.id, priorityId: priorityId ?? defaultPriority.id, statusId: statusOf(initial),
-          subject: i.title, ...(description ? { description } : {}), labelIds, assigneeIds,
-          ...(milestone ? { milestoneId: milestone } : {}),
-          ...(i.startDate ? { startDate: i.startDate } : {}), ...(i.dueDate ? { dueDate: i.dueDate } : {}),
-          ...(i.estimatedHours !== undefined ? { estimatedHours: i.estimatedHours } : {}),
+          actorId: userFor(i.author), projectId, statusId: statusOf(initial), labelIds: labelIdsOf, assigneeIds,
+          subject: fields.subject, issueTypeId: fields.issueTypeId, priorityId: fields.priorityId,
+          ...present({ description: fields.description, milestoneId: milestone, ...schedule }),
         });
         issueId = made.id;
         statusNow = made.statusId;
@@ -303,39 +322,22 @@ export async function applyChanges(deps: SyncDeps, from: MirrorSource, target: S
         parentWas.set(i.externalId, was.parent?.id);
         statusNow = was.statusId;
         setClock(iso(i.updatedAt));
-        const patch = {
-          ...(was.subject !== i.title ? { subject: i.title } : {}),
-          ...((was.description ?? "") !== (description ?? "") ? { description: description ?? "" } : {}),
-          ...(typeId && typeId !== was.issueTypeId ? { issueTypeId: typeId } : {}),
-          ...(priorityId && priorityId !== was.priorityId ? { priorityId } : {}),
-        };
-        if (Object.keys(patch).length > 0) {
-          await t.updateIssue({ actorId: syncUserId, issueId, ...patch });
+        const by = { actorId: syncUserId, issueId };
+        if (await bringUpToDate(fields, was, (patch) => t.updateIssue({ ...by, ...patch }))) changed = true;
+        if (!sameSet(was.labels.map((l) => l.id), labelIdsOf)) {
+          await t.setIssueLabels({ ...by, labelIds: labelIdsOf });
           changed = true;
         }
-        if (!sameSet(was.labels.map((l) => l.id), labelIds)) {
-          await t.setIssueLabels({ actorId: syncUserId, issueId, labelIds });
-          changed = true;
-        }
-        if (milestone && milestone !== was.milestone?.id) {
-          await t.setIssueMilestone({ actorId: syncUserId, issueId, milestoneId: milestone });
-          changed = true;
-        } else if (!milestone && was.milestone) {
-          await t.removeIssueMilestone({ actorId: syncUserId, issueId });
+        if (milestone !== was.milestone?.id) {
+          await (milestone ? t.setIssueMilestone({ ...by, milestoneId: milestone }) : t.removeIssueMilestone(by));
           changed = true;
         }
         if (!sameSet(was.assignees.map((u) => u.id), assigneeIds)) {
-          await t.setIssueAssignees({ actorId: syncUserId, issueId, assigneeIds });
+          await t.setIssueAssignees({ ...by, assigneeIds });
           changed = true;
         }
-        if (i.startDate !== was.schedule?.startDate || i.dueDate !== was.schedule?.dueDate) {
-          await t.setIssueSchedule({ actorId: syncUserId, issueId, ...(i.startDate ? { startDate: i.startDate } : {}), ...(i.dueDate ? { dueDate: i.dueDate } : {}) });
-          changed = true;
-        }
-        if (i.estimatedHours !== undefined && i.estimatedHours !== was.estimation?.estimatedHours) {
-          await t.setIssueEstimation({ actorId: syncUserId, issueId, estimatedHours: i.estimatedHours });
-          changed = true;
-        }
+        // A schedule is set whole.
+        if (await bringUpToDate(schedule, was.schedule ?? {}, () => t.setIssueSchedule({ ...by, ...present(schedule) }))) changed = true;
         if (ref.externalKey !== i.key || ref.externalUrl !== i.url) {
           known.set(i.externalId, await t.putExternalIssue({ actorId: A, mirrorId, issueId, externalId: i.externalId, externalKey: i.key, externalUrl: i.url }));
         }
@@ -383,26 +385,24 @@ export async function applyChanges(deps: SyncDeps, from: MirrorSource, target: S
     await atomically((t) => writeComments(t, ref.issueId, false, ofIssue));
   }
 
-  // --- Parents, once every issue of this run is here. One changed alone may name a parent copied earlier. ---
-  // Old ones go first, so that two issues that changed places do not pass through a loop.
-  const wanted = new Map<string, string | undefined>();
-  for (const i of issues) {
-    const parent = i.parentExternalId ? known.get(i.parentExternalId) : undefined;
+  // --- Parents, once every issue of this run is here: one may name another copied in this run or earlier. ---
+  const moves = issues.flatMap((i) => {
+    const parent = i.parentExternalId ? known.get(i.parentExternalId)?.issueId : undefined;
     if (i.parentExternalId && !parent) report.parentsMissing!++;
-    wanted.set(i.externalId, parent?.issueId);
-  }
-  for (const i of issues) {
     const was = parentWas.get(i.externalId);
-    if (!was || was === wanted.get(i.externalId)) continue;
-    setClock(iso(i.updatedAt));
-    await b.removeIssueParent({ actorId: syncUserId, childIssueId: known.get(i.externalId)!.issueId });
-    report.parentsRemoved!++;
+    return was === parent ? [] : [{ at: iso(i.updatedAt), childIssueId: known.get(i.externalId)!.issueId, was, parent }];
+  });
+  // Every parent that changes is let go before any is taken, so issues that change places never pass through a loop.
+  for (const m of moves) {
+    if (!m.was) continue;
+    setClock(m.at);
+    await b.removeIssueParent({ actorId: syncUserId, childIssueId: m.childIssueId });
+    if (!m.parent) report.parentsRemoved!++;
   }
-  for (const i of issues) {
-    const parentIssueId = wanted.get(i.externalId);
-    if (!parentIssueId || parentWas.get(i.externalId) === parentIssueId) continue;
-    setClock(iso(i.updatedAt));
-    await b.setIssueParent({ actorId: syncUserId, childIssueId: known.get(i.externalId)!.issueId, parentIssueId });
+  for (const m of moves) {
+    if (!m.parent) continue;
+    setClock(m.at);
+    await b.setIssueParent({ actorId: syncUserId, childIssueId: m.childIssueId, parentIssueId: m.parent });
     report.parentsSet!++;
   }
 

@@ -1,11 +1,17 @@
 import { z } from "zod";
-import { DateString, HexColor, Hours, Timestamp, UrlString } from "../schema/common.js";
+import { DateString, HexColor, Timestamp, UrlString } from "../schema/common.js";
 
 /**
  * What a connector hands over: issues and comments of another issue tracker in a
  * form that is no tracker's own. A connector reads its system and translates into
  * this; `applyChanges` writes it into a mirrored project. Nothing here knows about
  * GitHub, Redmine or Backlog.
+ *
+ * Each thing is told as it is now, whole. What it leaves out, it does not have:
+ * an issue without a milestone has none, a label without a description has none,
+ * and the copy here loses what it had. Where stamm cannot be without one (an
+ * issue's type and priority, a label's colour), the first or plain one here
+ * stands in.
  */
 
 /**
@@ -53,16 +59,15 @@ export const SourceIssue = z.object({
   initialStatus: SourceStatus.optional(),
   /** Every change of status since it was created, when the system keeps them. */
   statusChanges: z.array(z.object({ at: Timestamp, status: SourceStatus })).optional(),
-  /** Tracker or issue type; the first type here when absent. */
+  /** Tracker or issue type. */
   type: z.object({ name: z.string().min(1).max(100) }).optional(),
-  /** The first priority here when absent. */
   priority: z.object({ name: z.string().min(1).max(100) }).optional(),
   labels: z.array(SourceLabel).default([]),
   milestone: SourceMilestone.optional(),
+  /** Its parent. One outside what is mirrored is no parent here. */
   parentExternalId: z.string().min(1).max(500).optional(),
   startDate: DateString.optional(),
   dueDate: DateString.optional(),
-  estimatedHours: Hours.optional(),
 });
 
 export const SourceComment = z.object({
@@ -100,6 +105,7 @@ export interface Connector {
   describe(source: string): { sourceUrl: string; name: string };
   /**
    * Everything that changed since `cursor`, or everything there is without one.
+   * An issue has changed when anything told of it has, its parent included.
    * The cursor returned must not skip anything that changes while this runs;
    * handing the same change over twice is fine.
    */

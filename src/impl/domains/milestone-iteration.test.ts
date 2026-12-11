@@ -33,6 +33,18 @@ async function world() {
 }
 
 describe("milestones", () => {
+  it("takes a date away when told null, and leaves alone what it is not told", async () => {
+    const w = await world();
+    const m = await w.milestones.createMilestone({ actorId: w.alice.id, projectId: w.proj.id, name: "v1", startDate: "2026-01-01", dueDate: "2026-02-01" });
+    const cleared = await w.milestones.updateMilestone({ actorId: w.alice.id, milestoneId: m.id, dueDate: null });
+    expect(cleared).not.toHaveProperty("dueDate");
+    expect(cleared.startDate).toBe("2026-01-01");
+    const read = await w.milestones.getMilestone({ actorId: w.alice.id, milestoneId: m.id });
+    expect(read).not.toHaveProperty("dueDate");
+    expect(read.startDate).toBe("2026-01-01");
+    await w.db.destroy();
+  });
+
   it("create, lifecycle (close/reopen/lock), list filtered by status, delete", async () => {
     const w = await world();
     const m = await w.milestones.createMilestone({ actorId: w.alice.id, projectId: w.proj.id, name: "v1" });

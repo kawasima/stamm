@@ -32,8 +32,10 @@ export const UpdateMilestone = z.function()
     milestoneId: Id,
     name: z.string().min(1).max(200).optional(),
     description: z.string().max(5000).optional(),
-    startDate: DateString.optional(),
-    dueDate: DateString.optional(),
+    /** null takes the date away. */
+    startDate: DateString.nullable().optional(),
+    /** null takes the date away. */
+    dueDate: DateString.nullable().optional(),
     sortOrder: SortOrder.optional(),
   }))
   .returns(z.promise(Milestone));

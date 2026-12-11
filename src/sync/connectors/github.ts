@@ -6,6 +6,8 @@ import type { Connector, SourceChangesInput } from "../model.js";
 export interface GitHubIssue {
   number: number;
   html_url: string;
+  /** The issue's repository under the name it has now, whatever name it was asked for by. */
+  repository_url: string;
   title: string;
   body: string | null;
   state: "open" | "closed";
@@ -43,14 +45,17 @@ const NOT_PLANNED = { name: "not planned", color: "#ededed", description: "Close
 const OVERLAP_MS = 10 * 60 * 1000;
 
 const numberOf = (url: string): string => url.slice(url.lastIndexOf("/") + 1);
-const inRepo = (repo: string, apiUrl: string): boolean => apiUrl.toLowerCase().includes(`/repos/${repo.toLowerCase()}/issues/`);
+/** The repository an API URL of an issue is in, as its `repository_url` says it. */
+const repositoryOf = (issueApiUrl: string): string => issueApiUrl.slice(0, issueApiUrl.lastIndexOf("/issues/"));
+const API_REPOS = "https://api.github.com/repos/";
 /** A comment's id, from the only place the web and the API both show it. */
 export const commentIdOf = (htmlUrl: string): string => /#issuecomment-(\d+)$/.exec(htmlUrl)?.[1] ?? htmlUrl;
+const lower = (s: string): string => s.toLowerCase();
 const login = (u: { login: string } | null): string => u?.login ?? "ghost";
-const color = (c: string): string | undefined => (/^[0-9a-fA-F]{6}$/.test(c) ? `#${c}` : undefined);
+const color = (c: string): string | undefined => (/^[0-9a-fA-F]{6}$/.test(c) ? `#${c.toLowerCase()}` : undefined);
 
 /** GitHub's issues and comments in the form the sync writes. Pull requests, and comments on them, are left out. */
-export function toChanges(repo: string, issues: GitHubIssue[], comments: GitHubComment[]): { changes: SourceChangesInput; notes: Record<string, number> } {
+export function toChanges(issues: GitHubIssue[], comments: GitHubComment[]): { changes: SourceChangesInput; notes: Record<string, number> } {
   const pulls = new Set(issues.filter((i) => i.pull_request).map((i) => String(i.number)));
   return {
     changes: {
@@ -62,7 +67,7 @@ export function toChanges(repo: string, issues: GitHubIssue[], comments: GitHubC
         return {
           externalId: String(i.number),
           // The way GitHub itself names an issue from outside its repository.
-          key: `${repo}#${i.number}`,
+          key: `${i.repository_url.slice(API_REPOS.length)}#${i.number}`,
           url: i.html_url,
           title: i.title,
           ...(i.body ? { body: i.body } : {}),
@@ -81,7 +86,7 @@ export function toChanges(repo: string, issues: GitHubIssue[], comments: GitHubC
             },
           } : {}),
           // A parent in another repository is not in this mirror; its number would name the wrong issue here.
-          ...(i.parent_issue_url && inRepo(repo, i.parent_issue_url) ? { parentExternalId: numberOf(i.parent_issue_url) } : {}),
+          ...(i.parent_issue_url && lower(repositoryOf(i.parent_issue_url)) === lower(i.repository_url) ? { parentExternalId: numberOf(i.parent_issue_url) } : {}),
         };
       }),
       comments: comments.filter((c) => !pulls.has(numberOf(c.issue_url))).map((c) => ({
@@ -122,7 +127,7 @@ export function githubConnector(read: ReadGitHub = viaGh, now: () => Date = () =
         read<GitHubIssue>(`repos/${repo}/issues?state=all&per_page=100&direction=asc${since}`),
         read<GitHubComment>(`repos/${repo}/issues/comments?per_page=100${since}`),
       ]);
-      return { ...toChanges(repo, issues, comments), cursor: cursorNext };
+      return { ...toChanges(issues, comments), cursor: cursorNext };
     },
   };
 }

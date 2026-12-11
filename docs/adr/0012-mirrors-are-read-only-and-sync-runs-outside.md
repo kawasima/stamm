@@ -41,11 +41,14 @@ project's own settings, and each reader's own views and board order.
 context that only an in-process caller can set, like `silent`. No transport can ask
 for it, so the sync user's key opens nothing.
 
-**In a mirror the sync is not held to roles or to the workflow.** Both say what
-people may do here, and nobody does anything here. The actor of a copied write says
-who did it over there. Were the sync held to them, a role edited later, or a status
-added after the workflow was written, would stop every run, and the workflow of a
-mirror is itself read-only. Outside a mirror the sync is an ordinary caller.
+**Whoever the sync writes as acts as a global admin.** Roles, who sees which issue,
+and the workflow say what people may do here, and nobody does anything here. The
+actor of a copied write says who did it over there. Were the sync held to any of
+them, a role edited later, or a status added after the workflow was written, would
+stop every run. The permission layer answers this in one place (`isGlobalAdmin`), so
+every gate built on it agrees. The flag already stands for a trusted in-process
+caller with the database in hand; the sync writes only into the mirror it was named
+and into what an admin makes anyway (statuses, types, priorities).
 
 **stamm records what a copy stands for**, in rows with foreign keys
 ([0008](0008-the-database-guards-references.md)): the issue and the comment over
@@ -67,7 +70,10 @@ credentials. 0002 stands as it is.
 
 The neutral form names a status by name, or only as open or closed; carries the
 history of status changes when the system keeps one; and has room for tracker,
-priority, dates and estimate. GitHub uses the least of it. Statuses, issue types and
+priority and dates. GitHub uses the least of it. Each thing in it is told as it is
+now, whole: what it leaves out, it does not have, and the copy here loses it. A
+parent outside the mirror is no parent here. Where stamm cannot be without a value
+(an issue's type and priority, a label's colour), the first or plain one stands in. Statuses, issue types and
 priorities are matched by name and made when missing; a new status is done when the
 other system calls it closed, and to-do otherwise.
 
@@ -79,9 +85,14 @@ other system calls it closed, and to-do otherwise.
   turned back into an ordinary project. Cutting over from the other system to stamm
   needs that, and is not built.
 - No issue or comment is deleted. One deleted over there stays here, since a run sees
-  only what changed. What is taken off an issue over there is taken off here: labels,
-  assignees, milestone, dates, parent. An estimate is the exception, as nothing here
-  removes one. Attachments' contents and logged time are not copied.
+  only what changed. What is taken off over there is taken off here: an issue's
+  labels, assignees, milestone, dates and parent, a milestone's due date and
+  description, a label's description. Estimates are not copied: nothing here takes
+  one away, so a copy could not follow one taken away over there. Attachments'
+  contents and logged time are not copied either.
+- A connector has to report an issue whose parent changed. If it does not, a run can
+  meet a parent that would close a loop with an older one, and fails until a
+  `--full` run brings every issue at once.
 - A status the sync makes lands in the to-do or done category. One that means "in
   progress" has to be recategorized by an admin, once.
 - Statuses, issue types and priorities are the workspace's, so mirroring a tracker

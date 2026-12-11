@@ -5,7 +5,7 @@ import { githubConnector, toChanges, type GitHubComment, type GitHubIssue } from
 const REPO = "acme/app";
 const url = (n: number) => `https://github.com/${REPO}/issues/${n}`;
 const issue = (n: number, over: Partial<GitHubIssue> = {}): GitHubIssue => ({
-  number: n, html_url: url(n), title: `Issue ${n}`, body: `Body ${n}`, state: "open", state_reason: null,
+  number: n, html_url: url(n), repository_url: `https://api.github.com/repos/${REPO}`, title: `Issue ${n}`, body: `Body ${n}`, state: "open", state_reason: null,
   created_at: `2026-01-0${n}T00:00:00Z`, updated_at: `2026-01-0${n}T00:00:00Z`, closed_at: null,
   user: { login: "octo" }, assignees: [], labels: [], milestone: null, ...over,
 });
@@ -16,7 +16,7 @@ const comment = (n: number, id: number, over: Partial<GitHubComment> = {}): GitH
 
 describe("GitHub issues in the form the sync writes", () => {
   it("carry what GitHub says of them", () => {
-    const { changes } = toChanges(REPO, [issue(1, {
+    const { changes } = toChanges([issue(1, {
       state: "closed", state_reason: "completed", closed_at: "2026-01-05T00:00:00Z", assignees: [{ login: "Me" }],
       labels: [{ name: "bug", color: "d73a4a", description: "Broken" }, { name: "odd", color: "nope", description: null }],
       milestone: { title: "v1", description: null, due_on: "2026-02-01T08:00:00Z", state: "closed" },
@@ -31,28 +31,35 @@ describe("GitHub issues in the form the sync writes", () => {
   });
 
   it("say so with a label when closed as not planned, name a deleted author ghost, and leave an empty body out", () => {
-    const { changes } = toChanges(REPO, [issue(1, { state: "closed", state_reason: "not_planned", closed_at: "2026-01-06T00:00:00Z", user: null, body: null })], [comment(1, 11, { user: null, body: null })]);
+    const { changes } = toChanges([issue(1, { state: "closed", state_reason: "not_planned", closed_at: "2026-01-06T00:00:00Z", user: null, body: null })], [comment(1, 11, { user: null, body: null })]);
     expect(changes.issues[0]).toMatchObject({ author: "ghost", labels: [{ name: "not planned", color: "#ededed" }] });
     expect(changes.issues[0]).not.toHaveProperty("body");
     expect(changes.comments).toEqual([{ externalId: "11", url: `${url(1)}#issuecomment-11`, issueExternalId: "1", author: "ghost", createdAt: "2026-01-02T00:00:00Z", updatedAt: "2026-01-03T00:00:00Z" }]);
   });
 
   it("name a parent only when it is in the same repository", () => {
-    const parent = (repo: string) => toChanges(REPO, [issue(2, { parent_issue_url: `https://api.github.com/repos/${repo}/issues/1` })], []).changes.issues[0]!;
+    const parent = (repo: string) => toChanges([issue(2, { parent_issue_url: `https://api.github.com/repos/${repo}/issues/1` })], []).changes.issues[0]!;
     expect(parent("Acme/App").parentExternalId).toBe("1");
     expect(parent("acme/other")).not.toHaveProperty("parentExternalId");
     expect(parent("acme/app-two")).not.toHaveProperty("parentExternalId");
   });
 
+  it("go by the name the repository has now, whatever name it was asked for by", () => {
+    // Renamed from acme/app: GitHub answers for the old name, and says the new one.
+    const NOW = "https://api.github.com/repos/acme/renamed";
+    const [renamed] = toChanges([issue(2, { repository_url: NOW, parent_issue_url: `${NOW}/issues/1` })], []).changes.issues;
+    expect(renamed).toMatchObject({ key: "acme/renamed#2", parentExternalId: "1" });
+  });
+
   it("leave out pull requests and the comments on them, and count them", () => {
-    const { changes, notes } = toChanges(REPO, [issue(1), issue(2, { pull_request: {} })], [comment(1, 11), comment(2, 12)]);
+    const { changes, notes } = toChanges([issue(1), issue(2, { pull_request: {} })], [comment(1, 11), comment(2, 12)]);
     expect(changes.issues.map((i) => i.externalId)).toEqual(["1"]);
     expect(changes.comments.map((c) => c.externalId)).toEqual(["11"]);
     expect(notes).toEqual({ pullRequestsSkipped: 1 });
   });
 
   it("are what the sync accepts", () => {
-    const { changes } = toChanges(REPO, [issue(1), issue(2, { state: "closed", closed_at: "2026-01-05T00:00:00Z", labels: [{ name: "bug", color: "d73a4a", description: null }] })], [comment(1, 11)]);
+    const { changes } = toChanges([issue(1), issue(2, { state: "closed", closed_at: "2026-01-05T00:00:00Z", labels: [{ name: "bug", color: "d73a4a", description: null }] })], [comment(1, 11)]);
     expect(() => SourceChanges.parse(changes)).not.toThrow();
   });
 });

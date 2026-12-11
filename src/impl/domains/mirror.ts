@@ -5,7 +5,7 @@ import type { Ctx } from "../ctx.js";
 import { ConflictError, ForbiddenError, NotFoundError } from "../errors.js";
 import { makeCodec } from "../db/codec.js";
 import { listPage } from "../listing.js";
-import { assertCanReadProject, assertGlobalAdmin, canReadProject } from "../permissions.js";
+import { assertCanReadProject, canReadProject } from "../permissions.js";
 
 type MirrorMethods =
   | "createProjectMirror" | "getProjectMirror"
@@ -21,10 +21,9 @@ export function mirrorBehaviors(ctx: Ctx): Pick<Behaviors, MirrorMethods> {
   const userCodec = makeCodec(ExternalUser);
   const runCodec = makeCodec(SyncRun, { json: ["report"] });
 
-  /** What a mirror stands for is written by the sync alone, acting as an admin. */
-  const assertSync = async (actorId: string): Promise<void> => {
+  /** What a mirror stands for is written by the sync alone. */
+  const assertSync = (): void => {
     if (!ctx.sync) throw new ForbiddenError("Only the sync writes what a project mirrors");
-    await assertGlobalAdmin(ctx, actorId);
   };
 
   const loadMirror = async (mirrorId: string): Promise<ProjectMirror> => {
@@ -54,8 +53,8 @@ export function mirrorBehaviors(ctx: Ctx): Pick<Behaviors, MirrorMethods> {
   };
 
   return {
-    createProjectMirror: async ({ actorId, projectId, system, sourceUrl, syncUserId }) => {
-      await assertSync(actorId);
+    createProjectMirror: async ({ projectId, system, sourceUrl, syncUserId }) => {
+      assertSync();
       const project = await db.selectFrom("projects").select("id").where("id", "=", projectId).executeTakeFirst();
       if (!project) throw new NotFoundError("Project", projectId);
       if (await db.selectFrom("project_mirrors").select("id").where("project_id", "=", projectId).executeTakeFirst()) {
@@ -76,8 +75,8 @@ export function mirrorBehaviors(ctx: Ctx): Pick<Behaviors, MirrorMethods> {
       return row ? mirrorCodec.decode(row) : null;
     },
 
-    putExternalIssue: async ({ actorId, mirrorId, issueId, externalId, externalKey, externalUrl }) => {
-      await assertSync(actorId);
+    putExternalIssue: async ({ mirrorId, issueId, externalId, externalKey, externalUrl }) => {
+      assertSync();
       const mirror = await loadMirror(mirrorId);
       const issue = await db.selectFrom("issues").select("project_id").where("id", "=", issueId).executeTakeFirst();
       if (!issue || issue.project_id !== mirror.projectId) throw new NotFoundError("Issue", issueId);
@@ -90,8 +89,8 @@ export function mirrorBehaviors(ctx: Ctx): Pick<Behaviors, MirrorMethods> {
       return { items: page.items.map((r) => issueCodec.decode(r)), nextCursor: page.nextCursor };
     },
 
-    putExternalComment: async ({ actorId, mirrorId, commentId, externalId, externalUrl }) => {
-      await assertSync(actorId);
+    putExternalComment: async ({ mirrorId, commentId, externalId, externalUrl }) => {
+      assertSync();
       const mirror = await loadMirror(mirrorId);
       const comment = await db.selectFrom("comments as c").innerJoin("issues as i", "i.id", "c.issue_id").select("i.project_id as projectId").where("c.id", "=", commentId).executeTakeFirst();
       if (!comment || comment.projectId !== mirror.projectId) throw new NotFoundError("Comment", commentId);
@@ -107,8 +106,8 @@ export function mirrorBehaviors(ctx: Ctx): Pick<Behaviors, MirrorMethods> {
       return { items: page.items.map((r) => commentCodec.decode(r)), nextCursor: page.nextCursor };
     },
 
-    putExternalUser: async ({ actorId, mirrorId, externalLogin, userId }) => {
-      await assertSync(actorId);
+    putExternalUser: async ({ mirrorId, externalLogin, userId }) => {
+      assertSync();
       await loadMirror(mirrorId);
       return put("external_users", userCodec, { mirror_id: mirrorId, external_login: externalLogin }, (id) => ExternalUser.parse({ id, mirrorId, externalLogin, userId }));
     },
@@ -119,8 +118,8 @@ export function mirrorBehaviors(ctx: Ctx): Pick<Behaviors, MirrorMethods> {
       return { items: page.items.map((r) => userCodec.decode(r)), nextCursor: page.nextCursor };
     },
 
-    recordSyncRun: async ({ actorId, mirrorId, outcome, cursor, report, error }) => {
-      await assertSync(actorId);
+    recordSyncRun: async ({ mirrorId, outcome, cursor, report, error }) => {
+      assertSync();
       await loadMirror(mirrorId);
       const run = SyncRun.parse({ id: ctx.genId(), occurredAt: ctx.now(), mirrorId, outcome, cursor, report, error });
       await db.insertInto("sync_runs").values(runCodec.encode(run) as never).execute();

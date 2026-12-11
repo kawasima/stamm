@@ -53,7 +53,7 @@ async function imported() {
   clock = undefined;
 
   const gh = (n: number, over: Partial<GitHubIssue> = {}): GitHubIssue => ({
-    number: n, html_url: url(n), title: `Issue ${n}`, body: `Body ${n}`, state: "open", state_reason: null,
+    number: n, html_url: url(n), repository_url: `https://api.github.com/repos/${REPO}`, title: `Issue ${n}`, body: `Body ${n}`, state: "open", state_reason: null,
     created_at: `2026-01-0${n}T00:00:00Z`, updated_at: `2026-01-0${n}T00:00:00Z`, closed_at: null,
     user: { login: "octo" }, assignees: [], labels: [], milestone: null, ...over,
   });
