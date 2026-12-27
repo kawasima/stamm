@@ -44,3 +44,11 @@ export function declaredResult(contract: AnyContract, result: unknown): unknown 
   if (!parsed.success) throw new Error(`result does not match its contract: ${parsed.error.issues.map((i) => `${i.path.join(".") || "(root)"}: ${i.code}`).join(", ")}`);
   return parsed.data;
 }
+
+/** The object a schema stands for, through effects, defaults, optionality and the like. */
+export function objectOf(t: z.ZodTypeAny): z.ZodObject<z.ZodRawShape> | undefined {
+  if (t instanceof z.ZodObject) return t;
+  const def = t._def as { schema?: z.ZodTypeAny; innerType?: z.ZodTypeAny };
+  const inner = def.schema ?? def.innerType;
+  return inner ? objectOf(inner) : undefined;
+}

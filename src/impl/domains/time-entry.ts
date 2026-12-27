@@ -3,6 +3,8 @@ import { TimeEntry } from "../../schema/index.js";
 import type { TimeEntry as TimeEntryT } from "../../schema/index.js";
 import type { Behaviors } from "../../mcp/behaviors.js";
 import type { Ctx } from "../ctx.js";
+import { patch, updatable } from "../patch.js";
+import * as B from "../../behavior/index.js";
 import { NotFoundError } from "../errors.js";
 import { assertInProject } from "../references.js";
 import { makeCodec } from "../db/codec.js";
@@ -58,12 +60,9 @@ export function timeEntryBehaviors(ctx: Ctx): Pick<Behaviors, TimeMethods> {
     updateTimeEntry: async (args) => {
       const current = await loadFor(args.timeEntryId, args.actorId);
       await assertCanWrite(ctx, current.projectId, args.actorId, "time_entry.update");
-      const patch: Record<string, unknown> = {};
-      for (const f of ["activityId", "hours", "spentOn", "comment"] as const) {
-        if ((args as Record<string, unknown>)[f] !== undefined) patch[f] = (args as Record<string, unknown>)[f];
-      }
-      const merged = TimeEntry.parse({ ...current, ...patch });
-      await db.updateTable("time_entries").set(codec.encode(merged) as never).where("id", "=", merged.id).execute();
+      const { next, touched } = patch(updatable(B.UpdateTimeEntry), current, args);
+      const merged = TimeEntry.parse(next);
+      if (touched.length) await db.updateTable("time_entries").set(codec.encodeFields(merged, touched) as never).where("id", "=", merged.id).execute();
       return merged;
     },
 

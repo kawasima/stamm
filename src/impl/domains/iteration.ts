@@ -3,6 +3,8 @@ import { Iteration } from "../../schema/index.js";
 import type { Iteration as IterationT } from "../../schema/index.js";
 import type { Behaviors } from "../../mcp/behaviors.js";
 import type { Ctx } from "../ctx.js";
+import { patch, updatable } from "../patch.js";
+import * as B from "../../behavior/index.js";
 import { NotFoundError } from "../errors.js";
 import { makeCodec } from "../db/codec.js";
 import { assertCanWrite, assertCanReadProject } from "../permissions.js";
@@ -39,12 +41,9 @@ export function iterationBehaviors(ctx: Ctx): Pick<Behaviors, IterationMethods> 
     updateIteration: async (args) => {
       const it = await load(args.iterationId);
       await asMissing("Iteration", it.id, () => assertCanWrite(ctx, it.projectId, args.actorId, "iteration.manage"));
-      const patch: Record<string, unknown> = {};
-      for (const f of ["name", "startDate", "endDate", "sortOrder"] as const) {
-        if ((args as Record<string, unknown>)[f] !== undefined) patch[f] = (args as Record<string, unknown>)[f];
-      }
-      const merged = Iteration.parse({ ...it, ...patch });
-      await db.updateTable("iterations").set(codec.encode(merged) as never).where("id", "=", merged.id).execute();
+      const { next, touched } = patch(updatable(B.UpdateIteration), it, args);
+      const merged = Iteration.parse(next);
+      if (touched.length) await db.updateTable("iterations").set(codec.encodeFields(merged, touched) as never).where("id", "=", merged.id).execute();
       return merged;
     },
 

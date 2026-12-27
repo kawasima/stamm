@@ -329,7 +329,7 @@ export async function applyChanges(deps: SyncDeps, from: MirrorSource, target: S
           changed = true;
         }
         if (milestone !== was.milestone?.id) {
-          await (milestone ? t.setIssueMilestone({ ...by, milestoneId: milestone }) : t.removeIssueMilestone(by));
+          await t.setIssueMilestone({ ...by, milestoneId: milestone ?? null });
           changed = true;
         }
         if (!sameSet(was.assignees.map((u) => u.id), assigneeIds)) {
@@ -396,7 +396,7 @@ export async function applyChanges(deps: SyncDeps, from: MirrorSource, target: S
   for (const m of moves) {
     if (!m.was) continue;
     setClock(m.at);
-    await b.removeIssueParent({ actorId: syncUserId, childIssueId: m.childIssueId });
+    await b.setIssueParent({ actorId: syncUserId, childIssueId: m.childIssueId, parentIssueId: null });
     if (!m.parent) report.parentsRemoved!++;
   }
   for (const m of moves) {

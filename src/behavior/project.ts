@@ -44,9 +44,9 @@ export const UpdateProject = z.function()
     actorId: Id,
     projectId: Id,
     name: z.string().min(1).max(200).optional(),
-    description: z.string().max(5000).optional(),
-    /** Replaces the Code of Conduct; an empty string removes it. */
-    codeOfConduct: z.string().max(20000).optional(),
+    description: z.string().max(5000).nullable().optional(),
+    /** Replaces the Code of Conduct; null or an empty string removes it. */
+    codeOfConduct: z.string().max(20000).nullable().optional(),
   }))
   .returns(z.promise(Project));
 
@@ -105,14 +105,10 @@ export const SetProjectParent = z.function()
   .args(z.object({
     actorId: Id,
     childProjectId: Id,
-    parentProjectId: Id,
+    /** null takes it off. */
+    parentProjectId: Id.nullable(),
   }))
-  .returns(z.promise(ProjectHierarchy));
-
-/** Remove parent relationship */
-export const RemoveProjectParent = z.function()
-  .args(z.object({ actorId: Id, childProjectId: Id }))
-  .returns(z.promise(z.void()));
+  .returns(z.promise(ProjectHierarchy.nullable()));
 
 /** Get sub-projects of a project */
 export const ListSubProjects = z.function()

@@ -1,4 +1,6 @@
 import { inTransaction } from "../tx.js";
+import { patch, updatable } from "../patch.js";
+import * as B from "../../behavior/index.js";
 import { sql } from "kysely";
 import { DraftIssue, DraftConversion } from "../../schema/index.js";
 import type { DraftIssue as DraftIssueT } from "../../schema/index.js";
@@ -51,12 +53,9 @@ export function draftBehaviors(ctx: Ctx): Pick<Behaviors, DraftMethods> {
     updateDraftIssue: async (args) => {
       const draft = await load(args.draftId);
       await asMissing("DraftIssue", draft.id, () => assertCanWrite(ctx, draft.projectId, args.actorId, "issue.update"));
-      const patch: Record<string, unknown> = {};
-      for (const f of ["title", "body", "sortOrder"] as const) {
-        if ((args as Record<string, unknown>)[f] !== undefined) patch[f] = (args as Record<string, unknown>)[f];
-      }
-      const merged = DraftIssue.parse({ ...draft, ...patch });
-      await db.updateTable("draft_issues").set(codec.encode(merged) as never).where("id", "=", merged.id).execute();
+      const { next, touched } = patch(updatable(B.UpdateDraftIssue), draft, args);
+      const merged = DraftIssue.parse(next);
+      if (touched.length) await db.updateTable("draft_issues").set(codec.encodeFields(merged, touched) as never).where("id", "=", merged.id).execute();
       return merged;
     },
 

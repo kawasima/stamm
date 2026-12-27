@@ -10,6 +10,11 @@ import type { z } from "zod";
 export interface RowCodec<T> {
   decode(row: Record<string, unknown>): T;
   encode(value: T): Record<string, unknown>;
+  /**
+   * The columns of `fields` only, for an UPDATE that touches those and nothing else.
+   * A field the value lacks becomes NULL, which `encode` would leave out.
+   */
+  encodeFields(value: T, fields: readonly string[]): Record<string, unknown>;
 }
 
 export interface CodecOptions {
@@ -29,6 +34,9 @@ export function makeCodec<S extends z.ZodTypeAny>(
   const jsonFields = new Set(opts.json ?? []);
   const boolFields = new Set(opts.bool ?? []);
 
+  const column = (key: string, v: unknown): unknown =>
+    v === undefined ? null : jsonFields.has(key) ? JSON.stringify(v) : boolFields.has(key) ? (v ? 1 : 0) : v;
+
   return {
     decode(row) {
       const obj: Record<string, unknown> = {};
@@ -45,13 +53,13 @@ export function makeCodec<S extends z.ZodTypeAny>(
     encode(value) {
       const parsed = schema.parse(value) as Record<string, unknown>;
       const row: Record<string, unknown> = {};
-      for (const [key, v] of Object.entries(parsed)) {
-        if (v === undefined) continue;
-        if (jsonFields.has(key)) row[toSnake(key)] = JSON.stringify(v);
-        else if (boolFields.has(key)) row[toSnake(key)] = v ? 1 : 0;
-        else row[toSnake(key)] = v;
-      }
+      for (const [key, v] of Object.entries(parsed)) if (v !== undefined) row[toSnake(key)] = column(key, v);
       return row;
+    },
+
+    encodeFields(value, fields) {
+      const parsed = schema.parse(value) as Record<string, unknown>;
+      return Object.fromEntries(fields.map((key) => [toSnake(key), column(key, parsed[key])]));
     },
   };
 }

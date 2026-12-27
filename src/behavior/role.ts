@@ -30,7 +30,7 @@ export const UpdateRole = z.function()
     actorId: Id,
     roleId: Id,
     name: z.string().min(1).max(100).optional(),
-    description: z.string().max(500).optional(),
+    description: z.string().max(500).nullable().optional(),
     permissions: z.array(Permission).optional(),
     issuesVisibility: IssuesVisibility.optional(),
   }))

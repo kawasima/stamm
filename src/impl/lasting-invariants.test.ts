@@ -90,9 +90,11 @@ describe("custom field values", () => {
     await set(f.id, "a");
     const change = (over: object) => b.updateCustomFieldDefinition({ actorId: A, fieldId: f.id, ...over });
     const other = await b.createIssueType({ actorId: A, name: "Other" });
-    for (const over of [{ fieldType: "integer" }, { possibleValues: ["b"] }, { scope: { projectIds: [priv] } }, { scope: { issueTypeIds: [other.id] } }]) {
+    for (const over of [{ possibleValues: ["b"] }, { scope: { projectIds: [priv] } }, { scope: { issueTypeIds: [other.id] } }]) {
       await expect(change(over), JSON.stringify(over)).rejects.toBeInstanceOf(ConflictError);
     }
+    // The type is not something an update names, so it stays whatever a caller slips in.
+    await change({ fieldType: "integer" });
     expect(await b.getCustomFieldDefinition({ actorId: A, fieldId: f.id })).toMatchObject({ fieldType: "list", possibleValues: ["a", "b"] });
     await change({ possibleValues: ["a", "c"], name: "renamed", scope: { issueTypeIds: [s.issueTypeId] }, isRequired: true });
   });

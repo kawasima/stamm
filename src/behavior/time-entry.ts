@@ -67,7 +67,7 @@ export const UpdateTimeEntry = z.function()
     activityId: Id.optional(),
     hours: Hours.optional(),
     spentOn: DateString.optional(),
-    comment: z.string().max(1000).optional(),
+    comment: z.string().max(1000).nullable().optional(),
   }))
   .returns(z.promise(TimeEntry));
 

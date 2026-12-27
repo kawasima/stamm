@@ -26,7 +26,6 @@ import { inTransaction } from "../tx.js";
 
 type SatelliteMethods =
   | "setIssueAssignees" | "setIssueLabels" | "setIssueCategory" | "setIssueMilestone"
-  | "removeIssueMilestone" | "removeIssueParent"
   | "setIssueParent" | "setIssueSchedule" | "setIssueEstimation" | "setIssueProgress" | "setIssueIteration"
   | "watchIssue" | "unwatchIssue" | "listIssueWatchers"
   | "createIssueRelation" | "deleteIssueRelation" | "listIssueRelations";
@@ -47,15 +46,16 @@ export function issueSatelliteBehaviors(ctx: Ctx): Pick<Behaviors, SatelliteMeth
   const relationCodec = makeCodec(IssueRelation);
 
   /** Replace the single 0..1 satellite row for an issue and return the new value. */
-  const upsertOne = async <T>(
+  /** Make `value` the issue's only row in `table`; null leaves it none. */
+  const upsertOne = async <T, V extends T | null>(
     table: string,
     codec: { encode: (v: T) => Record<string, unknown> },
     issueId: string,
-    value: T,
-  ): Promise<T> => {
+    value: V,
+  ): Promise<V> => {
     await inTransaction(adb, async (trx: any) => {
       await trx.deleteFrom(table).where("issue_id", "=", issueId).execute();
-      await trx.insertInto(table).values(codec.encode(value)).execute();
+      if (value !== null) await trx.insertInto(table).values(codec.encode(value as T)).execute();
     });
     return value;
   };
@@ -94,28 +94,24 @@ export function issueSatelliteBehaviors(ctx: Ctx): Pick<Behaviors, SatelliteMeth
 
     setIssueCategory: async ({ actorId, issueId, categoryId }) => {
       const projectId = await assertCanWriteIssue(ctx, issueId, actorId, "issue.update");
+      if (categoryId === null) return upsertOne("issue_categories", categoryCodec, issueId, null);
       await assertInProject(db, projectId, "categories", [categoryId]);
       return upsertOne("issue_categories", categoryCodec, issueId, IssueCategory.parse({ id: ctx.genId(), issueId, categoryId }));
     },
 
     setIssueMilestone: async ({ actorId, issueId, milestoneId }) => {
       const projectId = await assertCanWriteIssue(ctx, issueId, actorId, "issue.update");
+      if (milestoneId === null) return upsertOne("issue_milestones", milestoneCodec, issueId, null);
       await assertInProject(db, projectId, "milestones", [milestoneId]);
       return upsertOne("issue_milestones", milestoneCodec, issueId, IssueMilestone.parse({ id: ctx.genId(), issueId, milestoneId }));
     },
 
-    removeIssueMilestone: async ({ actorId, issueId }) => {
-      await assertCanWriteIssue(ctx, issueId, actorId, "issue.update");
-      await db.deleteFrom("issue_milestones").where("issue_id", "=", issueId).execute();
-    },
-
-    removeIssueParent: async ({ actorId, childIssueId }) => {
-      await assertCanWriteIssue(ctx, childIssueId, actorId, "issue.update");
-      await db.deleteFrom("issue_parents").where("child_issue_id", "=", childIssueId).execute();
-    },
-
     setIssueParent: async ({ actorId, childIssueId, parentIssueId }) => {
       await assertCanWriteIssue(ctx, childIssueId, actorId, "issue.update");
+      if (parentIssueId === null) {
+        await db.deleteFrom("issue_parents").where("child_issue_id", "=", childIssueId).execute();
+        return null;
+      }
       // The parent must be an issue the actor can actually see — no linking to a
       // private issue in a project they have no access to.
       await assertCanReadIssue(ctx, parentIssueId, actorId);
@@ -159,6 +155,7 @@ export function issueSatelliteBehaviors(ctx: Ctx): Pick<Behaviors, SatelliteMeth
 
     setIssueIteration: async ({ actorId, issueId, iterationId }) => {
       const projectId = await assertCanWriteIssue(ctx, issueId, actorId, "issue.update");
+      if (iterationId === null) return upsertOne("issue_iterations", iterationCodec, issueId, null);
       await assertInProject(db, projectId, "iterations", [iterationId]);
       return upsertOne("issue_iterations", iterationCodec, issueId, IssueIteration.parse({ id: ctx.genId(), issueId, iterationId }));
     },

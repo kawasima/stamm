@@ -28,6 +28,8 @@ import { assertTransitionAllowed, availableTransitions, resolveDefaultStatus, tr
 import { validateCustomFields } from "./custom-field.js";
 import { assertInProject, PROJECT_ATTACHMENTS } from "../references.js";
 import { inTransaction } from "../tx.js";
+import { patch, updatable } from "../patch.js";
+import * as B from "../../behavior/index.js";
 import { externalInfoOf, withInfo } from "../mirrors.js";
 
 type IssueMethods =
@@ -208,20 +210,8 @@ export function issueBehaviors(ctx: Ctx): Pick<Behaviors, IssueMethods> {
     updateIssue: async (args) => {
       await assertCanWriteIssue(ctx, args.issueId, args.actorId, "issue.update");
       const issue = await loadIssue(args.issueId);
-      const patch: Partial<IssueT> = {};
-      for (const f of ["issueTypeId", "priorityId", "subject", "description", "visibility", "customFields"] as const) {
-        if (args[f] !== undefined) (patch as Record<string, unknown>)[f] = args[f];
-      }
-      const merged = Issue.parse({ ...issue, ...patch });
-      // Write only the columns the caller changed. Rewriting the whole row from
-      // the snapshot read above would silently revert a concurrent update to a
-      // different field.
-      const encoded = issueCodec.encode(merged) as Record<string, unknown>;
-      const columnOf: Record<string, string> = {
-        issueTypeId: "issue_type_id", priorityId: "priority_id", subject: "subject",
-        description: "description", visibility: "visibility", customFields: "custom_fields",
-      };
-      const changed = Object.fromEntries(Object.keys(patch).map((f) => [columnOf[f], encoded[columnOf[f]]]));
+      const { next, touched } = patch(updatable(B.UpdateIssue), issue, args);
+      const merged = Issue.parse(next);
       await inTransaction(db, async (trx) => {
         // Which fields apply depends on the type, so a new type is checked against the
         // values the issue already has.
@@ -232,9 +222,7 @@ export function issueBehaviors(ctx: Ctx): Pick<Behaviors, IssueMethods> {
             values: args.customFields ?? issue.customFields,
           });
         }
-        if (Object.keys(changed).length > 0) {
-          await trx.updateTable("issues").set(changed as never).where("id", "=", merged.id).execute();
-        }
+        if (touched.length) await trx.updateTable("issues").set(issueCodec.encodeFields(merged, touched) as never).where("id", "=", merged.id).execute();
         await appendActivity(ctx, trx, { projectId: merged.projectId, userId: args.actorId, action: "updated", targetType: "issue", targetId: merged.id });
       });
       return merged;
@@ -281,7 +269,9 @@ export function issueBehaviors(ctx: Ctx): Pick<Behaviors, IssueMethods> {
           number,
           issueTypeId: newIssueTypeId ?? issue.issueTypeId,
         });
-        await trx.updateTable("issues").set(issueCodec.encode(moved) as never).where("id", "=", issueId).execute();
+        await trx.updateTable("issues").set(issueCodec.encodeFields(moved, ["projectId", "key", "number", "issueTypeId"]) as never).where("id", "=", issueId).execute();
+        // Time spent on it is time spent on it wherever it is.
+        await trx.updateTable("time_entries").set({ project_id: targetProjectId }).where("issue_id", "=", issueId).execute();
         // What belongs to the project it leaves doesn't come along, nor do assignees
         // who are not members where it goes.
         for (const t of PROJECT_ATTACHMENTS) await trx.deleteFrom(t).where("issue_id", "=", issueId).execute();

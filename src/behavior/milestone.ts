@@ -31,11 +31,13 @@ export const UpdateMilestone = z.function()
     actorId: Id,
     milestoneId: Id,
     name: z.string().min(1).max(200).optional(),
-    description: z.string().max(5000).optional(),
+    description: z.string().max(5000).nullable().optional(),
     /** null takes the date away. */
     startDate: DateString.nullable().optional(),
     /** null takes the date away. */
     dueDate: DateString.nullable().optional(),
+    /** When it was released; it has one only while closed. */
+    releaseDate: DateString.nullable().optional(),
     sortOrder: SortOrder.optional(),
   }))
   .returns(z.promise(Milestone));

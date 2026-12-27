@@ -29,7 +29,7 @@ export const UpdateLabel = z.function()
     actorId: Id,
     labelId: Id,
     name: z.string().min(1).max(100).optional(),
-    description: z.string().max(500).optional(),
+    description: z.string().max(500).nullable().optional(),
     color: HexColor.optional(),
   }))
   .returns(z.promise(Label));

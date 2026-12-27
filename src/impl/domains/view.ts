@@ -3,6 +3,8 @@ import { ProjectView, IssueBoardPosition } from "../../schema/index.js";
 import type { ProjectView as ProjectViewT, IssueBoardPosition as IssueBoardPositionT } from "../../schema/index.js";
 import type { Behaviors } from "../../mcp/behaviors.js";
 import type { Ctx } from "../ctx.js";
+import { patch, updatable } from "../patch.js";
+import * as B from "../../behavior/index.js";
 import { ConflictError, ForbiddenError, NotFoundError } from "../errors.js";
 import { makeCodec } from "../db/codec.js";
 import { assertCanWrite, assertCanReadProject, isGlobalAdmin } from "../permissions.js";
@@ -61,12 +63,9 @@ export function viewBehaviors(ctx: Ctx): Pick<Behaviors, ViewMethods> {
       const view = await load(args.viewId);
       await assertCanReadView(view, args.actorId);
       await assertCanWrite(ctx, view.projectId, args.actorId, "view.manage");
-      const patch: Record<string, unknown> = {};
-      for (const f of ["name", "layout", "filter", "groupBy", "sortBy", "sortDirection", "columns", "visibility", "sortOrder"] as const) {
-        if ((args as Record<string, unknown>)[f] !== undefined) patch[f] = (args as Record<string, unknown>)[f];
-      }
-      const merged = ProjectView.parse({ ...view, ...patch });
-      await db.updateTable("project_views").set(codec.encode(merged) as never).where("id", "=", merged.id).execute();
+      const { next, touched } = patch(updatable(B.UpdateProjectView), view, args);
+      const merged = ProjectView.parse(next);
+      if (touched.length) await db.updateTable("project_views").set(codec.encodeFields(merged, touched) as never).where("id", "=", merged.id).execute();
       return merged;
     },
 

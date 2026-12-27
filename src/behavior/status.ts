@@ -36,8 +36,8 @@ export const UpdateStatus = z.function()
     statusId: Id,
     name: z.string().min(1).max(100).optional(),
     category: StatusCategory.optional(),
-    color: HexColor.optional(),
-    description: z.string().max(500).optional(),
+    color: HexColor.nullable().optional(),
+    description: z.string().max(500).nullable().optional(),
     sortOrder: SortOrder.optional(),
   }))
   .returns(z.promise(Status));

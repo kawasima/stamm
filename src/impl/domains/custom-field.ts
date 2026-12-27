@@ -13,6 +13,8 @@ import { makeCodec } from "../db/codec.js";
 import { arrayPage } from "../listing.js";
 import { FIELD_ISSUE_TYPES, FIELD_PROJECTS, readLists, writeList } from "../id-lists.js";
 import { inTransaction } from "../tx.js";
+import { patch, updatable } from "../patch.js";
+import * as B from "../../behavior/index.js";
 import { assertCanReadProject, assertGlobalAdmin, canReadProject, isGlobalAdmin } from "../permissions.js";
 
 const codecOpts = {
@@ -264,15 +266,14 @@ export function customFieldBehaviors(ctx: Ctx): Pick<Behaviors, CustomFieldMetho
       await assertGlobalAdmin(ctx, args.actorId);
       const [current] = await loadDefs(db, args.fieldId);
       if (!current) throw new NotFoundError("CustomFieldDefinition", args.fieldId);
-      const patch: Record<string, unknown> = {};
-      for (const [k, v] of Object.entries(args)) {
-        if (k !== "actorId" && k !== "fieldId" && v !== undefined) patch[k] = v;
-      }
-      const merged = CustomFieldDefinition.parse({ ...current, ...patch, id: args.fieldId });
+      const { next, touched } = patch(updatable(B.UpdateCustomFieldDefinition), current, args);
+      const merged = CustomFieldDefinition.parse(next);
+      // The scope lives in tables of its own.
+      const columns = touched.filter((f) => f !== "scope");
       await inTransaction(db, async (trx) => {
         await assertValuesFit({ ...ctx, db: trx }, merged);
-        await trx.updateTable(TABLE).set(rowOf(merged)).where("id", "=", args.fieldId).execute();
-        await writeScope(ctx, trx, merged);
+        if (columns.length) await trx.updateTable(TABLE).set(defCodec.encodeFields(merged, columns)).where("id", "=", args.fieldId).execute();
+        if (touched.includes("scope")) await writeScope(ctx, trx, merged);
       });
       return merged;
     },

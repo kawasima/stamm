@@ -46,7 +46,7 @@ export const UpdateUser = z.function()
     userId: Id,
     displayName: z.string().min(1).max(200).optional(),
     email: z.string().email().optional(),
-    avatarUrl: z.string().url().optional(),
+    avatarUrl: z.string().url().nullable().optional(),
     language: z.string().optional(),
     kind: UserKind.optional(),
   }))
@@ -119,7 +119,7 @@ export const UpdateUserGroup = z.function()
     actorId: Id,
     groupId: Id,
     name: z.string().min(1).max(100).optional(),
-    description: z.string().max(500).optional(),
+    description: z.string().max(500).nullable().optional(),
   }))
   .returns(z.promise(UserGroup));
 

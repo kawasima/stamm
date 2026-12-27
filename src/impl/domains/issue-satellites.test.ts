@@ -63,9 +63,11 @@ describe("issue satellites", () => {
     const m2 = await w.milestones.createMilestone({ actorId: w.admin.id, projectId: w.proj.id, name: "m2" });
     await w.sat.setIssueMilestone({ actorId: w.alice.id, issueId: w.issue.id, milestoneId: m1.id });
     const r = await w.sat.setIssueMilestone({ actorId: w.alice.id, issueId: w.issue.id, milestoneId: m2.id });
-    expect(r.milestoneId).toBe(m2.id);
+    expect(r?.milestoneId).toBe(m2.id);
     const detail = await w.issues.getIssueDetail({ actorId: w.alice.id, issueId: w.issue.id });
     expect(detail.milestone?.id).toBe(m2.id);
+    expect(await w.sat.setIssueMilestone({ actorId: w.alice.id, issueId: w.issue.id, milestoneId: null })).toBeNull();
+    expect((await w.issues.getIssueDetail({ actorId: w.alice.id, issueId: w.issue.id })).milestone).toBeUndefined();
     await w.db.destroy();
   });
 

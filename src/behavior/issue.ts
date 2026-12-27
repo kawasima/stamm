@@ -97,7 +97,7 @@ export const UpdateIssue = z.function()
     issueTypeId: Id.optional(),
     priorityId: Id.optional(),
     subject: z.string().min(1).max(500).optional(),
-    description: MarkdownContent.optional(),
+    description: MarkdownContent.nullable().optional(),
     visibility: IssueVisibility.optional(),
     customFields: z.array(CustomFieldValue).max(200).optional(),
   }))
@@ -308,14 +308,10 @@ export const SetIssueCategory = z.function()
   .args(z.object({
     actorId: Id,
     issueId: Id,
-    categoryId: Id,
+    /** null takes it off. */
+    categoryId: Id.nullable(),
   }))
-  .returns(z.promise(IssueCategory));
-
-/** Remove category from an issue */
-export const RemoveIssueCategory = z.function()
-  .args(z.object({ actorId: Id, issueId: Id }))
-  .returns(z.promise(z.void()));
+  .returns(z.promise(IssueCategory.nullable()));
 
 // ============================================================
 // Issue Milestone
@@ -326,14 +322,10 @@ export const SetIssueMilestone = z.function()
   .args(z.object({
     actorId: Id,
     issueId: Id,
-    milestoneId: Id,
+    /** null takes it off. */
+    milestoneId: Id.nullable(),
   }))
-  .returns(z.promise(IssueMilestone));
-
-/** Remove milestone from an issue */
-export const RemoveIssueMilestone = z.function()
-  .args(z.object({ actorId: Id, issueId: Id }))
-  .returns(z.promise(z.void()));
+  .returns(z.promise(IssueMilestone.nullable()));
 
 // ============================================================
 // Issue Parent-Child (subtasks)
@@ -344,14 +336,10 @@ export const SetIssueParent = z.function()
   .args(z.object({
     actorId: Id,
     childIssueId: Id,
-    parentIssueId: Id,
+    /** null takes it off. */
+    parentIssueId: Id.nullable(),
   }))
-  .returns(z.promise(IssueParent));
-
-/** Remove parent relationship */
-export const RemoveIssueParent = z.function()
-  .args(z.object({ actorId: Id, childIssueId: Id }))
-  .returns(z.promise(z.void()));
+  .returns(z.promise(IssueParent.nullable()));
 
 /** List child issues (subtasks) of an issue */
 export const ListChildIssues = z.function()

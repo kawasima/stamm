@@ -31,9 +31,9 @@ export const UpdateIssueType = z.function()
     actorId: Id,
     issueTypeId: Id,
     name: z.string().min(1).max(100).optional(),
-    color: HexColor.optional(),
-    icon: z.string().max(50).optional(),
-    description: z.string().max(500).optional(),
+    color: HexColor.nullable().optional(),
+    icon: z.string().max(50).nullable().optional(),
+    description: z.string().max(500).nullable().optional(),
     kind: IssueTypeKind.optional(),
     sortOrder: SortOrder.optional(),
   }))

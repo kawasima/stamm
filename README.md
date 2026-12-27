@@ -108,12 +108,17 @@ src/
   bin/       Entry points — stdio (stamm-mcp) and remote HTTP (stamm-http)
 ```
 
-Each behavior is a contract (input/output Zod schema) in `schema/`, an interface
-in `behavior/`, and a Kysely-backed implementation in `impl/domains/`. The MCP
-layer in `mcp/catalog.ts` wires most behaviors 1:1 onto tools; config-resource
-CRUD (status, priority, label, issue type, category, role, user, group) is folded
-into the generic `admin_*` tools, and issue satellites (assignees, labels,
-watchers, schedule) are folded into the compound `issue_update` tool.
+Each behavior is a contract (input/output Zod schema) in `behavior/`, built on the
+entity schemas in `schema/`, and a Kysely-backed implementation in `impl/domains/`.
+The MCP layer in `mcp/catalog.ts` wires most behaviors 1:1 onto tools; config-resource
+CRUD (status, priority, label, issue type, category, role, user, group, custom field)
+is folded into the generic `admin_*` tools, and issue satellites (assignees, labels,
+category, milestone, parent, iteration, schedule, estimation, progress) are folded
+into the compound `issue_update` tool.
+
+Every update reads its arguments the same way: a field left out stays as it is, a
+field given `null` is taken away, and a field given a value takes it. Setting an
+issue's milestone, parent, category or iteration to `null` takes it off.
 
 ## Getting started
 
@@ -341,7 +346,7 @@ startup. Issue the key with a scope, and keep stamm-http itself on loopback.
 
 ### Code of Conduct
 
-A project can carry a Code of Conduct as free text (`project_update` with `codeOfConduct`, global admin only; an empty string removes it). stamm only stores and delivers it. It does not judge the content or whether a comment follows it.
+A project can carry a Code of Conduct as free text (`project_update` with `codeOfConduct`, global admin only; `null` or an empty string removes it). stamm only stores and delivers it. It does not judge the content or whether a comment follows it.
 
 On connect, the server sends the Code of Conduct of the projects the key can see as MCP `instructions`, which the client adds to the agent's context. A key limited to a few projects gets those texts in full; with more than three, only the list of projects, and the agent reads each with `project_get`. The `comment_add` and `issue_create` descriptions also tell the agent to read it before writing. Whether a client puts `instructions` into the agent's context depends on the client.
 

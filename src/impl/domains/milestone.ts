@@ -8,6 +8,8 @@ import { makeCodec } from "../db/codec.js";
 import { assertCanWrite, assertCanReadProject } from "../permissions.js";
 import { asMissing, issueVisible } from "../issue-visibility.js";
 import { inTransaction } from "../tx.js";
+import { patch, updatable } from "../patch.js";
+import * as B from "../../behavior/index.js";
 import { assertNotHeldAsValue } from "./custom-field.js";
 import { listPage, nullsLast, text } from "../listing.js";
 
@@ -24,10 +26,9 @@ export function milestoneBehaviors(ctx: Ctx): Pick<Behaviors, MilestoneMethods> 
     if (!row) throw new NotFoundError("Milestone", id);
     return codec.decode(row);
   };
-  /** Write `m`; the fields named in `cleared` become empty, which a value left out would not. */
-  const save = async (m: MilestoneT, cleared: string[] = []): Promise<MilestoneT> => {
-    const emptied = Object.fromEntries(cleared.map((f) => [f.replace(/[A-Z]/g, (c) => `_${c.toLowerCase()}`), null]));
-    await db.updateTable("milestones").set({ ...emptied, ...codec.encode(m) } as never).where("id", "=", m.id).execute();
+  /** Write the `fields` of `m`, and no others. */
+  const save = async (m: MilestoneT, fields: readonly string[]): Promise<MilestoneT> => {
+    if (fields.length) await db.updateTable("milestones").set(codec.encodeFields(m, fields) as never).where("id", "=", m.id).execute();
     return m;
   };
 
@@ -51,16 +52,8 @@ export function milestoneBehaviors(ctx: Ctx): Pick<Behaviors, MilestoneMethods> 
     updateMilestone: async (args) => {
       const m = await load(args.milestoneId);
       await asMissing("Milestone", m.id, () => assertCanWrite(ctx, m.projectId, args.actorId, "milestone.manage"));
-      const next: Record<string, unknown> = { ...m };
-      const cleared: string[] = [];
-      for (const f of ["name", "description", "startDate", "dueDate", "releaseDate", "sortOrder"] as const) {
-        const v = (args as Record<string, unknown>)[f];
-        if (v === null) {
-          delete next[f];
-          cleared.push(f);
-        } else if (v !== undefined) next[f] = v;
-      }
-      return save(Milestone.parse(next), cleared);
+      const { next, touched } = patch(updatable(B.UpdateMilestone), m, args);
+      return save(Milestone.parse(next), touched);
     },
 
     deleteMilestone: async ({ actorId, milestoneId }) => {
@@ -86,19 +79,21 @@ export function milestoneBehaviors(ctx: Ctx): Pick<Behaviors, MilestoneMethods> 
     closeMilestone: async ({ actorId, milestoneId, releaseDate }) => {
       const m = await load(milestoneId);
       await asMissing("Milestone", m.id, () => assertCanWrite(ctx, m.projectId, actorId, "milestone.manage"));
-      return save(Milestone.parse({ ...m, status: "closed", ...(releaseDate !== undefined ? { releaseDate } : {}) }));
+      return save(Milestone.parse({ ...m, status: "closed", ...(releaseDate !== undefined ? { releaseDate } : {}) }), ["status", "releaseDate"]);
     },
 
     reopenMilestone: async ({ actorId, milestoneId }) => {
       const m = await load(milestoneId);
       await asMissing("Milestone", m.id, () => assertCanWrite(ctx, m.projectId, actorId, "milestone.manage"));
-      return save(Milestone.parse({ ...m, status: "open" }));
+      // An open milestone has not been released.
+      const { releaseDate: _released, ...unreleased } = m;
+      return save(Milestone.parse({ ...unreleased, status: "open" }), ["status", "releaseDate"]);
     },
 
     lockMilestone: async ({ actorId, milestoneId }) => {
       const m = await load(milestoneId);
       await asMissing("Milestone", m.id, () => assertCanWrite(ctx, m.projectId, actorId, "milestone.manage"));
-      return save(Milestone.parse({ ...m, status: "locked" }));
+      return save(Milestone.parse({ ...m, status: "locked" }), ["status"]);
     },
 
     getMilestoneProgress: async ({ actorId, milestoneId }) => {

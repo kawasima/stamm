@@ -8,6 +8,8 @@ import { makeCodec } from "../db/codec.js";
 import { assertAssignable, assertCanReadProject, assertCanWrite, canReadProject } from "../permissions.js";
 import { asMissing } from "../issue-visibility.js";
 import { readLists, TEMPLATE_ASSIGNEES, TEMPLATE_LABELS, writeList } from "../id-lists.js";
+import { patch, updatable } from "../patch.js";
+import * as B from "../../behavior/index.js";
 import { assertInProject } from "../references.js";
 import { inTransaction } from "../tx.js";
 import { applicableValues } from "./custom-field.js";
@@ -85,15 +87,15 @@ export function templateBehaviors(ctx: Ctx): Pick<Behaviors, TemplateMethods> {
     updateIssueTemplate: async (args) => {
       const template = await load(args.templateId);
       await asMissing("IssueTemplate", template.id, () => assertCanWrite(ctx, template.projectId, args.actorId, "template.manage"));
-      const patch: Record<string, unknown> = {};
-      for (const f of ["name", "issueTypeId", "titlePrefix", "descriptionTemplate", "defaultPriorityId", "defaultLabelIds", "defaultAssigneeIds", "defaultCustomFields", "sortOrder"] as const) {
-        if ((args as Record<string, unknown>)[f] !== undefined) patch[f] = (args as Record<string, unknown>)[f];
-      }
-      const merged = IssueTemplate.parse({ ...template, ...patch });
+      const { next, touched } = patch(updatable(B.UpdateIssueTemplate), template, args);
+      const merged = IssueTemplate.parse(next);
       await assertUsable(merged);
+      // The label and assignee lists live in tables of their own.
+      const columns = touched.filter((f) => f !== "defaultLabelIds" && f !== "defaultAssigneeIds");
       await inTransaction(db, async (trx) => {
-        await trx.updateTable("issue_templates").set(rowOf(merged) as never).where("id", "=", merged.id).execute();
-        await writeLists(trx, merged);
+        if (columns.length) await trx.updateTable("issue_templates").set(codec.encodeFields(merged, columns) as never).where("id", "=", merged.id).execute();
+        if (touched.includes("defaultLabelIds")) await writeList(ctx, trx, TEMPLATE_LABELS, merged.id, merged.defaultLabelIds);
+        if (touched.includes("defaultAssigneeIds")) await writeList(ctx, trx, TEMPLATE_ASSIGNEES, merged.id, merged.defaultAssigneeIds);
       });
       return merged;
     },

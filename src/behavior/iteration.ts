@@ -64,14 +64,10 @@ export const SetIssueIteration = z.function()
   .args(z.object({
     actorId: Id,
     issueId: Id,
-    iterationId: Id,
+    /** null takes it off. */
+    iterationId: Id.nullable(),
   }))
-  .returns(z.promise(IssueIteration));
-
-/** Remove an issue from its iteration */
-export const RemoveIssueIteration = z.function()
-  .args(z.object({ actorId: Id, issueId: Id }))
-  .returns(z.promise(z.void()));
+  .returns(z.promise(IssueIteration.nullable()));
 
 // ============================================================
 // Iteration Aggregation

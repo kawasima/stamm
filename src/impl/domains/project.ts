@@ -13,6 +13,8 @@ import { contains, listPage, text } from "../listing.js";
 import { assertGlobalAdmin, assertCanReadProject, canReadProject, isGlobalAdmin } from "../permissions.js";
 import { assertNoCycle } from "../references.js";
 import { inTransaction } from "../tx.js";
+import { patch, updatable } from "../patch.js";
+import * as B from "../../behavior/index.js";
 import { appendActivity } from "../timeline.js";
 import { mirrorInfoOf, withInfo } from "../mirrors.js";
 
@@ -95,24 +97,20 @@ export function projectBehaviors(ctx: Ctx): Pick<Behaviors, ProjectMethods> {
       return withInfo(projectCodec.decode(row), "mirror", await mirrorInfoOf(ctx, [row.id]));
     },
 
-    updateProject: async ({ actorId, projectId, name, description, codeOfConduct }) => {
-      await assertGlobalAdmin(ctx, actorId);
-      const row = await db.selectFrom("projects").selectAll().where("id", "=", projectId).executeTakeFirst();
-      if (!row) throw new NotFoundError("Project", projectId);
-      const current = projectCodec.decode(row);
-      const merged = Project.parse({
-        ...current,
-        ...(name !== undefined ? { name } : {}),
-        ...(description !== undefined ? { description } : {}),
-        ...(codeOfConduct !== undefined
-          ? codeOfConduct === ""
-            ? { codeOfConduct: undefined, codeOfConductUpdatedAt: undefined }
-            : { codeOfConduct, codeOfConductUpdatedAt: ctx.now() }
-          : {}),
-      });
-      // encode() omits undefined fields, so a removed CoC is nulled explicitly.
-      const cleared = codeOfConduct === "" ? { code_of_conduct: null, code_of_conduct_updated_at: null } : {};
-      await db.updateTable("projects").set({ ...projectCodec.encode(merged), ...cleared } as never).where("id", "=", projectId).execute();
+    updateProject: async (args) => {
+      await assertGlobalAdmin(ctx, args.actorId);
+      const row = await db.selectFrom("projects").selectAll().where("id", "=", args.projectId).executeTakeFirst();
+      if (!row) throw new NotFoundError("Project", args.projectId);
+      // An empty Code of Conduct is none.
+      const told = args.codeOfConduct === "" ? { ...args, codeOfConduct: null } : args;
+      const { next, touched } = patch(updatable(B.UpdateProject), projectCodec.decode(row), told);
+      if (touched.includes("codeOfConduct")) {
+        if (next.codeOfConduct === undefined) delete next.codeOfConductUpdatedAt;
+        else next.codeOfConductUpdatedAt = ctx.now();
+        touched.push("codeOfConductUpdatedAt");
+      }
+      const merged = Project.parse(next);
+      if (touched.length) await db.updateTable("projects").set(projectCodec.encodeFields(merged, touched) as never).where("id", "=", args.projectId).execute();
       return merged;
     },
 
@@ -183,6 +181,10 @@ export function projectBehaviors(ctx: Ctx): Pick<Behaviors, ProjectMethods> {
 
     setProjectParent: async ({ actorId, childProjectId, parentProjectId }) => {
       await assertGlobalAdmin(ctx, actorId);
+      if (parentProjectId === null) {
+        await db.deleteFrom("project_hierarchies").where("child_project_id", "=", childProjectId).execute();
+        return null;
+      }
       const h = ProjectHierarchy.parse({ id: ctx.genId(), parentProjectId, childProjectId });
       await inTransaction(db, async (trx) => {
         await trx.deleteFrom("project_hierarchies").where("child_project_id", "=", childProjectId).execute();

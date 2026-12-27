@@ -28,7 +28,7 @@ export const UpdatePriority = z.function()
     actorId: Id,
     priorityId: Id,
     name: z.string().min(1).max(100).optional(),
-    color: HexColor.optional(),
+    color: HexColor.nullable().optional(),
     sortOrder: SortOrder.optional(),
   }))
   .returns(z.promise(Priority));

@@ -30,7 +30,7 @@ export const UpdateDraftIssue = z.function()
     actorId: Id,
     draftId: Id,
     title: z.string().min(1).max(500).optional(),
-    body: MarkdownContent.optional(),
+    body: MarkdownContent.nullable().optional(),
     sortOrder: SortOrder.optional(),
   }))
   .returns(z.promise(DraftIssue));

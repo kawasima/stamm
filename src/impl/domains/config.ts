@@ -15,6 +15,8 @@ import type { Ctx } from "../ctx.js";
 import { ConflictError, ForbiddenError, NotFoundError } from "../errors.js";
 import { assertNotHeldAsValue } from "./custom-field.js";
 import { makeCodec, type CodecOptions } from "../db/codec.js";
+import { objectOf } from "../../mcp/contract.js";
+import { patch } from "../patch.js";
 import { contains, listPage, text, type Dir, type SortKey } from "../listing.js";
 import { assertCanReadProject, assertGlobalAdmin, assertNotLastAdmin, assertNotMirrored, canReadProject, isGlobalAdmin, projectUser } from "../permissions.js";
 
@@ -77,6 +79,7 @@ type ConfigQuery = any;
 function makeCrud<S extends z.ZodTypeAny>(ctx: Ctx, def: CrudDef<S>) {
   type R = z.infer<S>;
   const codec = makeCodec(def.schema, { json: def.json } as CodecOptions);
+  const fields = Object.keys(objectOf(def.schema)?.shape ?? {}).filter((f) => f !== "id");
   const db = ctx.db as unknown as Kysely<Record<string, Record<string, unknown>>>;
   const guardWrite = def.writeGuard ?? ((c, a) => assertGlobalAdmin(c, a.actorId as string));
 
@@ -116,14 +119,10 @@ function makeCrud<S extends z.ZodTypeAny>(ctx: Ctx, def: CrudDef<S>) {
     const row = await db.selectFrom(def.table).selectAll().where("id", "=", id).executeTakeFirst();
     if (!row) throw new NotFoundError(def.entityName, id);
     if (def.projectScoped) await assertNotMirrored(ctx, row.project_id as string);
-    const current = codec.decode(row) as Record<string, unknown>;
-    const patch: Record<string, unknown> = {};
-    for (const [k, v] of Object.entries(args)) {
-      if (k !== "actorId" && k !== def.idArg && v !== undefined) patch[k] = v;
-    }
-    await def.guardChange?.(id, patch);
-    const merged = def.schema.parse({ ...current, ...patch, id }) as R;
-    await db.updateTable(def.table).set(codec.encode(merged)).where("id", "=", id).execute();
+    const { next, touched } = patch(fields, codec.decode(row) as object, args);
+    await def.guardChange?.(id, Object.fromEntries(touched.map((f) => [f, next[f]])));
+    const merged = def.schema.parse(next) as R;
+    if (touched.length) await db.updateTable(def.table).set(codec.encodeFields(merged, touched)).where("id", "=", id).execute();
     return merged;
   };
 
