@@ -11,6 +11,18 @@ import { githubConnector, type GitHubComment, type GitHubIssue } from "../../../
 
 const to = async (db: Kysely<any>, name: string) => { const { error } = await migratorFor(db).migrateTo(name); if (error) throw error; };
 const BEFORE = "0017_mirrors";
+/**
+ * The schema before 0018, written to by today's code. That code also records the order of
+ * recording, which 0020 brings: a stand-in table takes it, and goes before migrating up.
+ */
+const before = async (db: Kysely<any>) => {
+  await to(db, BEFORE);
+  await db.schema.createTable("activity_sequence").ifNotExists().addColumn("seq", "integer", (c) => c.primaryKey().autoIncrement()).addColumn("activity_id", "text", (c) => c.notNull()).execute();
+};
+const latest = async (db: Kysely<any>) => {
+  await db.schema.dropTable("activity_sequence").ifExists().execute();
+  await migrateToLatest(db);
+};
 const page = { pagination: { limit: 100 } };
 const REPO = "acme/app";
 const url = (n: number) => `https://github.com/${REPO}/issues/${n}`;
@@ -19,7 +31,7 @@ const marker = (n: number, id: number, by = "") => `> [GitHub comment](${url(n)}
 /** GitHub as it is, and a database holding what `stamm-import-github` made of it with `--map me=member`. */
 async function imported() {
   const raw = makeSqlite() as unknown as Kysely<any>;
-  await to(raw, BEFORE);
+  await before(raw);
   const db = raw as unknown as Kysely<Database>;
   let clock: string | undefined;
   const now = () => clock ?? "2026-06-01T00:00:00.000Z";
@@ -82,7 +94,7 @@ describe("0018 a GitHub import becomes a mirror", () => {
   it("moves what each issue and comment stands for to the mirror, and removes the field", async () => {
     const w = await imported();
     const bodies = (await w.b.listComments({ actorId: w.A, issues: { projectId: w.project.id }, ...page })).items.map((c) => c.body);
-    await migrateToLatest(w.raw);
+    await latest(w.raw);
 
     expect((await w.b.getProject({ actorId: w.A, projectId: w.project.id })).mirror).toEqual({ system: "github", sourceUrl: `https://github.com/${REPO}` });
     expect((await w.b.getProjectMirror({ actorId: w.A, projectId: w.project.id }))!.syncUserId).toBe(w.importer.id);
@@ -101,7 +113,7 @@ describe("0018 a GitHub import becomes a mirror", () => {
 
   it("leaves a project the sync then finds nothing to change in, given who is who once", async () => {
     const w = await imported();
-    await migrateToLatest(w.raw);
+    await latest(w.raw);
     const before = await w.state();
     const dry = await w.sync({ userMap: { me: "member" }, dryRun: true });
     expect(dry.report).toMatchObject({ issues: 2, existing: 2, created: 0, updated: 0, unchanged: 2, commentsCreated: 0, commentsUpdated: 0, parentsSet: 0, labelsCreated: 1, labelsUpdated: 0, labelsRemoved: 0 });
@@ -118,7 +130,7 @@ describe("0018 a GitHub import becomes a mirror", () => {
     const elsewhere = await w.b.createComment({ actorId: w.s.memberId, issueId: w.one.id, body: `${marker(2, 12)}\n\nquoting the other issue` });
     const pasted = await w.b.createComment({ actorId: w.s.memberId, issueId: w.one.id, body: `${marker(1, 11, " by octo")}\n\nComment 11, pasted` });
     const foreign = await w.b.createComment({ actorId: w.s.memberId, issueId: w.one.id, body: "> [GitHub comment](https://example.com/x#issuecomment-9)\n\nnot GitHub" });
-    await migrateToLatest(w.raw);
+    await latest(w.raw);
     const mirrorId = (await w.b.getProjectMirror({ actorId: w.A, projectId: w.project.id }))!.id;
     const copied = (await w.b.listExternalComments({ actorId: w.A, mirrorId, issueId: w.one.id, ...page })).items.map((c) => c.commentId);
     expect(copied).toEqual([w.byOcto.id]);
@@ -135,16 +147,16 @@ describe("0018 a GitHub import becomes a mirror", () => {
     const sameName = await w.b.createCustomFieldDefinition({ actorId: w.A, name: "GitHub URL", fieldType: "url", constraints: {}, scope: { projectIds: [own.id] } });
     await w.b.createIssue({ actorId: w.A, projectId: own.id, issueTypeId: w.s.issueTypeId, priorityId: w.s.priorityId, statusId: w.s.statusIds.todo, subject: "mine", customFields: [{ fieldId: sameName.id, value: "https://example.com/not-an-issue" }] });
     const shared = await w.b.createCustomFieldDefinition({ actorId: w.A, name: "GitHub URL", fieldType: "url", constraints: {}, scope: { projectIds: [own.id, w.s.projectId] } });
-    await migrateToLatest(w.raw);
+    await latest(w.raw);
     expect((await w.b.listCustomFieldDefinitions({ actorId: w.A, ...page })).items.map((f) => f.id).sort()).toEqual([sameName.id, shared.id].sort());
     expect(await w.b.getProjectMirror({ actorId: w.A, projectId: own.id })).toBeNull();
 
     const none = makeSqlite() as unknown as Kysely<any>;
-    await to(none, BEFORE);
+    await before(none);
     const b = createSqlBehaviors(none as unknown as Kysely<Database>);
     const s = (await ensureBootstrapped(b))!;
     await b.createCustomFieldDefinition({ actorId: s.adminId, name: "GitHub URL", fieldType: "url", constraints: {}, scope: { projectIds: [s.projectId] } });
-    await migrateToLatest(none);
+    await latest(none);
     expect((await b.listCustomFieldDefinitions({ actorId: s.adminId, ...page })).items).toHaveLength(1);
     expect(await b.getProjectMirror({ actorId: s.adminId, projectId: s.projectId })).toBeNull();
     await w.raw.destroy();
@@ -153,8 +165,8 @@ describe("0018 a GitHub import becomes a mirror", () => {
 
   it("gives the field and its values back on the way down", async () => {
     const w = await imported();
-    await migrateToLatest(w.raw);
-    await to(w.raw, BEFORE);
+    await latest(w.raw);
+    await before(w.raw);
     const fields = (await w.b.listCustomFieldDefinitions({ actorId: w.A, ...page })).items;
     expect(fields).toMatchObject([{ name: "GitHub URL", fieldType: "url", scope: { projectIds: [w.project.id] } }]);
     const issues = (await w.b.listIssues({ actorId: w.A, filter: { projectId: w.project.id }, sortBy: "number", ...page })).items;

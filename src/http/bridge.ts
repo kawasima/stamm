@@ -51,7 +51,7 @@ export interface BridgeOptions {
   now?: () => number;
 }
 
-const FORWARD_REQUEST_HEADERS = ["content-type", "accept", "mcp-protocol-version", "mcp-session-id"];
+const FORWARD_REQUEST_HEADERS = ["content-type", "accept", "mcp-protocol-version", "mcp-session-id", "last-event-id"];
 const FORWARD_RESPONSE_HEADERS = ["retry-after", "content-type", "mcp-session-id", "cache-control"];
 
 /**
@@ -118,7 +118,10 @@ export function createBridge(opts: BridgeOptions): Server {
 
         const ac = new AbortController();
         res.on("close", () => ac.abort());
-        const upstream = await doFetch(opts.upstream, { method: req.method, headers, body: body ? new Uint8Array(body) : undefined, signal: ac.signal });
+        // The stream of changes sits beside the MCP endpoint upstream; everything else is the endpoint.
+        const asked = new URL(req.url ?? "/", "http://bridge");
+        const target = asked.pathname === "/events" ? `${new URL("events", opts.upstream).href}${asked.search}` : opts.upstream;
+        const upstream = await doFetch(target, { method: req.method, headers, body: body ? new Uint8Array(body) : undefined, signal: ac.signal });
 
         const out: Record<string, string> = {};
         for (const name of FORWARD_RESPONSE_HEADERS) {

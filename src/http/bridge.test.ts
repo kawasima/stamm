@@ -92,6 +92,30 @@ describe("createBridge", () => {
     expect(iat(seen[seen.length - 1])).toBeGreaterThan(iat(seen[0]));
   });
 
+  it("forwards the stream of changes beside the endpoint, with where the client left off", async () => {
+    const { upstream, keys, behaviors, seed } = await setup();
+    const asked: { url: string; lastEventId?: string }[] = [];
+    const port = await listen(createBridge({
+      upstream, key: () => keys.adminKey as never,
+      fetch: (async (u: string, init: RequestInit) => {
+        asked.push({ url: u, lastEventId: (init.headers as Record<string, string>)["last-event-id"] });
+        return fetch(u, init);
+      }) as typeof fetch,
+    }));
+    const start = (await behaviors.listNewActivity({ actorId: seed.adminId })).cursor;
+    const made = await behaviors.createIssue({ actorId: seed.adminId, projectId: seed.projectId, issueTypeId: seed.issueTypeId, priorityId: seed.priorityId, subject: "streamed" });
+    const ac = new AbortController();
+    const res = await fetch(`http://127.0.0.1:${port}/events?x=1`, { headers: { "Last-Event-ID": start }, signal: ac.signal });
+    let text = "";
+    for await (const chunk of res.body as unknown as AsyncIterable<Uint8Array>) {
+      text += Buffer.from(chunk).toString();
+      if (text.includes("event: activity")) break;
+    }
+    ac.abort();
+    expect(text).toContain(made.id);
+    expect(asked[0]).toEqual({ url: upstream.replace(/mcp$/, "events?x=1"), lastEventId: start });
+  });
+
   it("returns 502 when stamm is unreachable and never forwards without a signature", async () => {
     const { keys } = await setup();
     const port = await listen(createBridge({ upstream: "http://127.0.0.1:1/mcp", key: () => keys.adminKey as never }));

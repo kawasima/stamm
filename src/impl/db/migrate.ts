@@ -19,6 +19,7 @@ import * as idLists0016 from "./migrations/0016_id_lists.js";
 import * as mirrors0017 from "./migrations/0017_mirrors.js";
 import * as githubImport0018 from "./migrations/0018_github_import_to_mirror.js";
 import * as externalLabels0019 from "./migrations/0019_external_labels_milestones.js";
+import * as activitySequence0020 from "./migrations/0020_activity_sequence.js";
 
 /** All migrations in order, keyed by a sortable name. */
 const MIGRATIONS: Record<string, Migration> = {
@@ -41,6 +42,7 @@ const MIGRATIONS: Record<string, Migration> = {
   "0017_mirrors": mirrors0017,
   "0018_github_import_to_mirror": githubImport0018,
   "0019_external_labels_milestones": externalLabels0019,
+  "0020_activity_sequence": activitySequence0020,
 };
 
 class StaticMigrationProvider implements MigrationProvider {

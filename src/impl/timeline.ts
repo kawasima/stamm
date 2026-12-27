@@ -33,6 +33,7 @@ export async function appendActivity(ctx: Ctx, exec: Kysely<Database>, input: Ac
     targetId: input.targetId,
   };
   await exec.insertInto("activity_entries").values(activityCodec.encode(entry) as never).execute();
+  await exec.insertInto("activity_sequence").values({ activity_id: entry.id }).execute();
 }
 
 /**

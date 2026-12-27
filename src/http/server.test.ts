@@ -8,7 +8,7 @@ import { createSqlBehaviors, makeCtx } from "../impl/index.js";
 import { createTestDb } from "../impl/test-db.js";
 import { ensureBootstrapped, issueSeedKeys } from "../impl/bootstrap.js";
 import type { IssuedCredential } from "../schema/index.js";
-import { createHttpServer, type RateLimitOptions } from "./server.js";
+import { createHttpServer, type HttpServerOptions, type RateLimitOptions } from "./server.js";
 
 const servers: Server[] = [];
 const clients: Client[] = [];
@@ -18,7 +18,7 @@ afterEach(async () => {
   await Promise.all(servers.splice(0).map((s) => new Promise<void>((r) => s.close(() => r()))));
 });
 
-async function start(opts: { scoped?: boolean } = { scoped: true }) {
+async function start(opts: { scoped?: boolean; server?: Partial<HttpServerOptions> } = { scoped: true }) {
   const db = await createTestDb();
   const ctx = makeCtx(db);
   const behaviors = createSqlBehaviors(db);
@@ -29,6 +29,7 @@ async function start(opts: { scoped?: boolean } = { scoped: true }) {
     behaviors,
     ctx,
     ...(opts.scoped ? { scopedBehaviors: (scope) => createSqlBehaviors(db, { scope }) } : {}),
+    ...opts.server,
   });
   servers.push(server);
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", () => r()));
@@ -205,5 +206,80 @@ describe("createHttpServer", () => {
       expect(new Set(await w.statuses(20, w.member))).toEqual(new Set([200]));
       expect((await w.post(w.member, Array.from({ length: 300 }, (_, i) => w.call(i + 1)))).status).toBe(200);
     });
+  });
+});
+
+/** Reads server-sent events from /events until `enough` says so, or the stream ends. */
+async function readEvents(port: number, token: string, enough: (events: { id?: string; event?: string; data?: string }[]) => boolean, headers: Record<string, string> = {}, query = "") {
+  const ac = new AbortController();
+  const res = await fetch(`http://127.0.0.1:${port}/events${query}`, { headers: { Authorization: `Bearer ${token}`, ...headers }, signal: ac.signal });
+  const events: { id?: string; event?: string; data?: string }[] = [];
+  if (!res.body) return { res, events };
+  const decoder = new TextDecoder();
+  let buffer = "";
+  try {
+    for await (const chunk of res.body as unknown as AsyncIterable<Uint8Array>) {
+      buffer += decoder.decode(chunk, { stream: true });
+      let at: number;
+      while ((at = buffer.indexOf("\n\n")) >= 0) {
+        const block = buffer.slice(0, at);
+        buffer = buffer.slice(at + 2);
+        const e: { id?: string; event?: string; data?: string } = {};
+        for (const line of block.split("\n")) {
+          const [k, ...v] = line.split(": ");
+          if (k === "id" || k === "event" || k === "data") e[k] = v.join(": ");
+        }
+        if (Object.keys(e).length > 0) events.push(e);
+      }
+      if (enough(events)) break;
+    }
+  } finally {
+    ac.abort();
+  }
+  return { res, events };
+}
+
+describe("the stream of changes", () => {
+  const quick = { eventsPollMs: 20 };
+  const issueOf = (behaviors: Awaited<ReturnType<typeof start>>["behaviors"], seed: Awaited<ReturnType<typeof start>>["seed"], subject: string) =>
+    behaviors.createIssue({ actorId: seed.adminId, projectId: seed.projectId, issueTypeId: seed.issueTypeId, priorityId: seed.priorityId, subject });
+
+  it("sends what is recorded from when it starts, and picks up after the last event it sent", async () => {
+    const { port, seed, keys, behaviors } = await start({ scoped: true, server: quick });
+    const token = await tokenFor(seed.adminId, keys.adminKey);
+    let made = "";
+    const first = await readEvents(port, token, (events) => {
+      if (events.length === 1 && !made) void issueOf(behaviors, seed, "one").then((i) => { made = i.id; });
+      return events.some((e) => e.event === "activity");
+    });
+    expect(first.res.headers.get("content-type")).toBe("text/event-stream");
+    expect(first.events[0]).toMatchObject({ event: "ready" });
+    const activity = first.events.find((e) => e.event === "activity")!;
+    expect(JSON.parse(activity.data!)).toMatchObject({ action: "created", targetId: made });
+
+    const second = await issueOf(behaviors, seed, "two");
+    const resumed = await readEvents(port, token, (events) => events.some((e) => e.event === "activity"), { "Last-Event-ID": activity.id! });
+    expect(resumed.events.filter((e) => e.event === "activity").map((e) => JSON.parse(e.data!).targetId)).toEqual([second.id]);
+    // The same from the query, for a client that cannot set the header.
+    const byQuery = await readEvents(port, token, (events) => events.some((e) => e.event === "activity"), {}, `?after=${activity.id}`);
+    expect(JSON.parse(byQuery.events.find((e) => e.event === "activity")!.data!).targetId).toBe(second.id);
+  });
+
+  it("ends when the token does", async () => {
+    let clock = Date.now();
+    const { port, seed, keys } = await start({ scoped: true, server: { ...quick, now: () => clock, rateLimit: false } });
+    const token = await tokenFor(seed.adminId, keys.adminKey);
+    const { events } = await readEvents(port, token, (seen) => {
+      if (seen.length === 1) clock += 10 * 60 * 1000;
+      return false;
+    });
+    expect(events.map((e) => e.event)).toEqual(["ready", "expired"]);
+  });
+
+  it("refuses a token it cannot verify, and a cursor that is no number", async () => {
+    const { port, seed, keys } = await start({ scoped: true, server: quick });
+    expect((await fetch(`http://127.0.0.1:${port}/events`, { headers: { Authorization: "Bearer nope" } })).status).toBe(401);
+    const token = await tokenFor(seed.adminId, keys.adminKey);
+    expect((await fetch(`http://127.0.0.1:${port}/events?after=x`, { headers: { Authorization: `Bearer ${token}` } })).status).toBe(400);
   });
 });

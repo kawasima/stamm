@@ -23,6 +23,7 @@ import { asMissing, assertCanReadIssue, assertCanWriteIssue, issueVisible } from
 import { listPage } from "../listing.js";
 import { assertInProject, assertNoCycle } from "../references.js";
 import { inTransaction } from "../tx.js";
+import { assertNoLoop, isSuccession, orderOf, pushFollowers } from "../succession.js";
 
 type SatelliteMethods =
   | "setIssueAssignees" | "setIssueLabels" | "setIssueCategory" | "setIssueMilestone"
@@ -132,6 +133,7 @@ export function issueSatelliteBehaviors(ctx: Ctx): Pick<Behaviors, SatelliteMeth
         await trx.deleteFrom("issue_schedules").where("issue_id", "=", issueId).execute();
         await trx.insertInto("issue_schedules").values(scheduleCodec.encode(value) as never).execute();
         await recordScheduleChange(ctx, trx, { issueId, projectId, userId: actorId, from: { startDate: old?.start_date, dueDate: old?.due_date }, to: { startDate, dueDate } });
+        await pushFollowers(ctx, trx, issueId, actorId);
       });
       return value;
     },
@@ -192,7 +194,15 @@ export function issueSatelliteBehaviors(ctx: Ctx): Pick<Behaviors, SatelliteMeth
       // issue they can't see.
       await assertCanReadIssue(ctx, relatedIssueId, actorId);
       const relation = IssueRelation.parse({ id: ctx.genId(), issueId, relatedIssueId, relationType, delay });
-      await db.insertInto("issue_relations").values(relationCodec.encode(relation) as never).execute();
+      const order = isSuccession(relationType) ? orderOf(relation) : undefined;
+      // Putting an issue after another moves its dates, then and later: that takes being able to change it.
+      if (order && order.then !== issueId) await assertCanWriteIssue(ctx, order.then, actorId, "issue.update");
+      await inTransaction(db, async (trx) => {
+        if (order) await assertNoLoop(trx, order.first, order.then);
+        await trx.insertInto("issue_relations").values(relationCodec.encode(relation) as never).execute();
+        // What comes after starts after what comes first, from now on.
+        if (order) await pushFollowers(ctx, trx, order.first, actorId);
+      });
       return relation;
     },
 

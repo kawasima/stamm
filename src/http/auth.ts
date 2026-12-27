@@ -26,6 +26,8 @@ export interface Authenticated {
   keyId: string;
   /** The scope of the key that signed the token ({} = unrestricted). */
   scope: KeyScope;
+  /** When the token stops being good, in milliseconds: its `exp`, or its age limit if that comes first. */
+  expiresAt: number;
 }
 
 /**
@@ -55,11 +57,13 @@ export async function authenticate(
   let kid: string | undefined;
   let sub: string | undefined;
   let exp: number | undefined;
+  let iat: number | undefined;
   try {
     kid = decodeProtectedHeader(token).kid;
     const claims = decodeJwt(token);
     sub = claims.sub;
     exp = claims.exp;
+    iat = claims.iat;
   } catch {
     throw new UnauthorizedError("malformed token");
   }
@@ -96,7 +100,8 @@ export async function authenticate(
     // A scope that doesn't parse must not fall back to "unrestricted".
     const scope = KeyScope.safeParse(JSON.parse(row.scope));
     if (!scope.success) throw new UnauthorizedError(INVALID);
-    return { actorId: sub, keyId: row.key_id, scope: scope.data };
+    const expiresAt = Math.min(exp, (iat ?? exp) + verifyOpts.maxTokenAge) * 1000;
+    return { actorId: sub, keyId: row.key_id, scope: scope.data, expiresAt };
   }
   throw new UnauthorizedError(INVALID);
 }

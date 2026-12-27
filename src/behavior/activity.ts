@@ -27,6 +27,31 @@ export const ListActivities = z.function()
   }))
   .returns(z.promise(PaginatedResult(ActivityEntry)));
 
+/**
+ * Where a follower of changes stands: opaque, and only moves forward. It counts the
+ * order things were recorded in, which is not always the order they happened in:
+ * the sync writes what happened over there at the time it happened.
+ */
+export const ActivityCursor = z.string().regex(/^\d+$/).max(20);
+
+/**
+ * What was recorded after `after`, oldest first, of what the actor may read (ADR-0013).
+ * Without `after` it returns nothing and where things stand now: a follower starts
+ * from here. Each item carries the cursor to resume after it.
+ */
+export const ListNewActivity = z.function()
+  .args(z.object({
+    actorId: Id,
+    after: ActivityCursor.optional(),
+    /** At most this many items (default 100). */
+    limit: z.number().int().min(1).max(500).optional(),
+  }))
+  .returns(z.promise(z.object({
+    items: z.array(z.object({ cursor: ActivityCursor, entry: ActivityEntry })),
+    /** Where to read from next, past what was left out as unreadable too. */
+    cursor: ActivityCursor,
+  })));
+
 /** Get a single activity entry by ID */
 export const GetActivity = z.function()
   .args(z.object({ actorId: Id, activityId: Id }))

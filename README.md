@@ -36,7 +36,12 @@ What the tools cover today (one MCP tool per operation unless noted):
   changes: status, schedule (start / due dates), and estimation. These feed flow
   and predictability metrics; deleting an issue removes the issue but preserves
   its event history (the deletion is itself recorded on the timeline).
-- **Issue relations** — relate / unrelate / list (blocks, relates-to, …).
+- **Issue relations** — relate / unrelate / list (blocks, relates-to, …). An issue
+  that follows another (`precedes` / `follows`, with a delay in days) starts the day
+  after the other ends: relating them, or moving the first later, pushes the second
+  later, keeping how long it takes, and so on down the line. Nothing is pulled
+  earlier, a loop is refused, and relating takes being able to change the issue
+  that comes after.
 - **Comments** — add / edit / delete / list, with visibility. `comment_list` takes one issue or an issue filter (as
   `issue_search` does), and narrows by author, time written and text in the body. `@login` mentions a project member
   (see Notifications).
@@ -61,12 +66,18 @@ What the tools cover today (one MCP tool per operation unless noted):
   members who can read the issue are notified; any other mention stays plain
   text. Editing a comment notifies only newly added mentions. Logins are unique
   (case-insensitively), and agents learn of mentions by polling
-  `notification_list` — there is no push yet. A project-limited key may use the
+  `notification_list`, or by following changes (below). A project-limited key may use the
   notification tools; they show only its projects.
 - **Activity feed** — the append-only timeline every mutation writes to; list it
   newest-first (filter by project, user, action, target, or time range) or fetch
   one entry by id. It is also the source of each entity's created / updated
   timestamps.
+- **Following changes** — `activity_follow` gives what was recorded after a cursor,
+  oldest first, with the cursor to resume from; stamm-http serves the same as
+  server-sent events on `/events` (`Last-Event-ID` or `?after=` to resume; the
+  stream ends with the token, so reconnect). Both show only what the key may read,
+  in the order things were recorded, which takes in what the sync writes with past
+  dates ([ADR-0013](docs/adr/0013-changes-are-followed-in-the-order-recorded.md)).
 - **Configuration** (admin, via `admin_*`) — statuses, priorities, labels, issue
   types, categories, roles, users, user groups, custom field definitions;
   workflow transitions; default status per project/type.
@@ -328,7 +339,8 @@ The bridge reads the key file again when it changes, so a key replaced with
 `stamm-key issue` is used from the next request without a restart.
 
 The client then connects to `http://127.0.0.1:8787/mcp` with no headers
-(`STAMM_BRIDGE_PORT` changes the port).
+(`STAMM_BRIDGE_PORT` changes the port). `http://127.0.0.1:8787/events` is the stream
+of changes, forwarded the same way.
 
 The bridge does not authenticate its callers: anyone who can reach it acts with
 the key's rights. By default it listens on loopback only. To serve a client on

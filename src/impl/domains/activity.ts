@@ -8,7 +8,7 @@ import { issueEventsVisible } from "../issue-visibility.js";
 import { makeCodec } from "../db/codec.js";
 import { listPage, onOrAfter, onOrBefore } from "../listing.js";
 
-type ActivityMethods = "listActivities" | "getActivity";
+type ActivityMethods = "listActivities" | "listNewActivity" | "getActivity";
 
 /**
  * Read access to the canonical timeline (see schema/activity.ts). Entries are
@@ -56,6 +56,20 @@ export function activityBehaviors(ctx: Ctx): Pick<Behaviors, ActivityMethods> {
       if (occurredBefore) q = q.where(onOrBefore(sql.ref("occurred_at"), occurredBefore));
       const page = await listPage(q, { name: "activity", keys: [{ by: sql.ref("occurred_at"), dir: "desc" }] }, "id", pagination);
       return { items: page.items.map((r) => codec.decode(r)), nextCursor: page.nextCursor };
+    },
+
+    listNewActivity: async ({ actorId, after, limit = 100 }) => {
+      // Read how far the record goes first, so what is written meanwhile is left for the next read, not skipped.
+      const top = String((await db.selectFrom("activity_sequence").select((eb) => eb.fn.max("seq").as("top")).executeTakeFirst())?.top ?? 0);
+      if (after === undefined) return { items: [], cursor: top };
+      const rows = await db.selectFrom("activity_sequence as s").innerJoin("activity_entries", "activity_entries.id", "s.activity_id")
+        .selectAll("activity_entries").select("s.seq")
+        .where("s.seq", ">", Number(after)).where("s.seq", "<=", Number(top))
+        .where(await entryVisible(actorId))
+        .orderBy("s.seq").limit(limit).execute();
+      const items = rows.map(({ seq, ...r }) => ({ cursor: String(seq), entry: codec.decode(r) }));
+      // A full page stops at its last item; a short one has read everything up to the top.
+      return { items, cursor: items.length === limit ? items.at(-1)!.cursor : top };
     },
 
     getActivity: async ({ actorId, activityId }) => {

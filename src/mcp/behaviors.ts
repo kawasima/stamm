@@ -112,6 +112,7 @@ export interface Behaviors {
 
   // --- Activity (canonical timeline; read-only) ---
   listActivities: Fn<typeof B.ListActivities>;
+  listNewActivity: Fn<typeof B.ListNewActivity>;
   getActivity: Fn<typeof B.GetActivity>;
 
   // --- Draft issues ---

@@ -283,6 +283,12 @@ export interface ActivityEntriesTable {
   target_id: string;
 }
 
+export interface ActivitySequenceTable {
+  /** Generated: the order of recording. */
+  seq: import("kysely").Generated<number>;
+  activity_id: string;
+}
+
 export interface Database {
   statuses: StatusesTable;
   priorities: PrioritiesTable;
@@ -324,6 +330,7 @@ export interface Database {
   notifications: NotificationsTable;
   notification_reads: NotificationReadsTable;
   activity_entries: ActivityEntriesTable;
+  activity_sequence: ActivitySequenceTable;
   draft_issues: DraftIssuesTable;
   draft_conversions: DraftConversionsTable;
   issue_templates: IssueTemplatesTable;

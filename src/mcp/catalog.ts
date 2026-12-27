@@ -100,6 +100,7 @@ export const SIMPLE_TOOLS: SimpleTool[] = [
 
   // --- Activity (canonical timeline; read-only) ---
   { name: "activity_list", description: "List activity-feed entries (newest first), filterable by project, user, action, target, or time range", contract: B.ListActivities, behavior: "listActivities", reach: "project", annotations: RO },
+  { name: "activity_follow", description: "What was recorded after a cursor, oldest first, with the cursor to resume from. Without `after`, returns no items and the cursor of now: call it once to start following, then pass the cursor each time. For changes as they happen, stamm-http also serves them as server-sent events on /events", contract: B.ListNewActivity, behavior: "listNewActivity", reach: "project", annotations: RO },
   { name: "activity_get", description: "Get a single activity entry by ID", contract: B.GetActivity, behavior: "getActivity", reach: "project", annotations: RO },
 
   // --- Draft issues (board items not yet promoted to real issues) ---

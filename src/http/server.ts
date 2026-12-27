@@ -37,8 +37,14 @@ export interface HttpServerOptions {
    * enforces them.
    */
   rateLimit?: RateLimitOptions | false;
-  /** The current time in milliseconds, for the limits. */
+  /** The current time in milliseconds, for the limits and for when a stream of events ends. */
   now?: () => number;
+  /** Path the stream of changes is served on (default "/events"); see {@link serveEvents}. */
+  eventsPath?: string;
+  /** How often a stream of changes looks for new ones, in milliseconds (default 1000). */
+  eventsPollMs?: number;
+  /** How long a stream may stay silent before a comment keeps it open, in milliseconds (default 15000). */
+  eventsKeepAliveMs?: number;
 }
 
 const DEFAULT_MAX_BODY_BYTES = 1024 * 1024;
@@ -70,6 +76,65 @@ async function readJson(req: IncomingMessage, maxBytes: number): Promise<unknown
   return JSON.parse(Buffer.concat(chunks).toString("utf8"));
 }
 
+/** Sleep for `ms`, or less if `res` closes first. */
+const pause = (res: ServerResponse, ms: number): Promise<void> =>
+  new Promise((resolve) => {
+    const timer = setTimeout(done, Math.max(0, ms));
+    res.once("close", done);
+    function done() {
+      clearTimeout(timer);
+      res.off("close", done);
+      resolve();
+    }
+  });
+
+/**
+ * What the caller may read of what is recorded, as server-sent events (ADR-0013).
+ * It starts after the `Last-Event-ID` header or the `after` query parameter, or
+ * from now without either; each event's id is the cursor to resume after it, so
+ * a client that reconnects misses nothing. The stream ends when the token does
+ * (event `expired`): reconnecting with a fresh token is how a revoked key or a
+ * lost permission takes effect.
+ */
+async function serveEvents(
+  req: IncomingMessage, res: ServerResponse, url: URL, b: Behaviors, actorId: string, expiresAt: number,
+  o: { now: () => number; pollMs: number; keepAliveMs: number },
+): Promise<void> {
+  const header = req.headers["last-event-id"];
+  const asked = (typeof header === "string" && header !== "" ? header : undefined) ?? url.searchParams.get("after") ?? undefined;
+  if (asked !== undefined && !/^\d{1,20}$/.test(asked)) return sendJson(res, 400, { error: "a cursor is a number" });
+  let cursor = asked ?? (await b.listNewActivity({ actorId })).cursor;
+  let closed = false;
+  res.once("close", () => { closed = true; });
+  res.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-cache", Connection: "keep-alive" });
+  res.write(`retry: 1000\nid: ${cursor}\nevent: ready\ndata: ${JSON.stringify({ cursor })}\n\n`);
+  let quietSince = o.now();
+  try {
+    while (!closed) {
+      if (o.now() >= expiresAt) {
+        res.write("event: expired\ndata: {}\n\n");
+        break;
+      }
+      const page = await b.listNewActivity({ actorId, after: cursor, limit: 100 });
+      for (const { cursor: at, entry } of page.items) res.write(`id: ${at}\nevent: activity\ndata: ${JSON.stringify(entry)}\n\n`);
+      // Past what the caller may not read too, so a reconnect does not look through it again.
+      if (page.items.length === 0 && page.cursor !== cursor) res.write(`id: ${page.cursor}\n\n`);
+      if (page.items.length > 0 || page.cursor !== cursor) quietSince = o.now();
+      const full = page.items.length === 100;
+      cursor = page.cursor;
+      if (full) continue;
+      if (o.now() - quietSince >= o.keepAliveMs) {
+        res.write(": still here\n\n");
+        quietSince = o.now();
+      }
+      await pause(res, Math.min(o.pollMs, expiresAt - o.now()));
+    }
+  } catch (err) {
+    console.error("[stamm-http] events:", (err as Error).message);
+  }
+  res.end();
+}
+
 /**
  * Remote HTTP transport for the MCP server. Stateless: every request is
  * authenticated fresh, then a per-actor McpServer + transport are built, used
@@ -83,6 +148,8 @@ async function readJson(req: IncomingMessage, maxBytes: number): Promise<unknown
  */
 export function createHttpServer(opts: HttpServerOptions): Server {
   const path = opts.path ?? "/mcp";
+  const eventsPath = opts.eventsPath ?? "/events";
+  const events = { pollMs: opts.eventsPollMs ?? 1000, keepAliveMs: opts.eventsKeepAliveMs ?? 15_000 };
   const maxBodyBytes = opts.maxBodyBytes ?? DEFAULT_MAX_BODY_BYTES;
   const now = opts.now ?? Date.now;
   const limits = opts.rateLimit === false ? undefined : {
@@ -94,11 +161,11 @@ export function createHttpServer(opts: HttpServerOptions): Server {
     void (async () => {
       try {
         const url = new URL(req.url ?? "/", "http://localhost");
-        if (url.pathname !== path) return sendJson(res, 404, { error: "not found" });
+        if (url.pathname !== path && url.pathname !== eventsPath) return sendJson(res, 404, { error: "not found" });
 
         const authorization = req.headers.authorization;
         const verify = () => authenticate(opts.ctx, authorization, opts.authConfig);
-        const { actorId, keyId, scope } = limits
+        const { actorId, keyId, scope, expiresAt } = limits
           ? await limits.failures.guard(req.socket.remoteAddress ?? "unknown", claimedKeyId(authorization), now, verify)
           : await verify();
         // The request itself is one call; a batch is charged for the rest once read.
@@ -108,6 +175,12 @@ export function createHttpServer(opts: HttpServerOptions): Server {
         if (restricted && !opts.scopedBehaviors) {
           console.error("[stamm-http] a scoped key was presented but no scopedBehaviors is configured; refusing");
           return sendJson(res, 500, { error: "internal error" });
+        }
+
+        if (url.pathname === eventsPath) {
+          if (req.method !== "GET") return sendJson(res, 405, { error: "GET only" });
+          const served = restricted ? opts.scopedBehaviors!(scope) : opts.behaviors;
+          return await serveEvents(req, res, url, served, actorId, expiresAt, { now, ...events });
         }
 
         const parsedBody = req.method === "POST" ? await readJson(req, maxBodyBytes) : undefined;
