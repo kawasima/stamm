@@ -18,7 +18,7 @@ import { makeCodec } from "../db/codec.js";
 import { appendActivity } from "../timeline.js";
 import { recordScheduleChange, recordEstimationChange } from "../issue-events.js";
 import { notifyIssueEvent } from "../notifications.js";
-import { assertAssignable, assertWritable } from "../permissions.js";
+import { assertAssignable, assertWritable, scopeAllowsProject } from "../permissions.js";
 import { asMissing, assertCanReadIssue, assertCanWriteIssue, issueVisible } from "../issue-visibility.js";
 import { listPage } from "../listing.js";
 import { assertInProject, assertNoCycle } from "../references.js";
@@ -174,6 +174,9 @@ export function issueSatelliteBehaviors(ctx: Ctx): Pick<Behaviors, SatelliteMeth
 
     unwatchIssue: async ({ actorId, issueId }) => {
       await assertWritable(ctx);
+      // Taking oneself off needs no right to read the issue any more, but a key stays inside its projects.
+      const issue = await db.selectFrom("issues").select("project_id").where("id", "=", issueId).executeTakeFirst();
+      if (issue && !scopeAllowsProject(ctx, issue.project_id)) return;
       await db.deleteFrom("issue_watchers").where("issue_id", "=", issueId).where("user_id", "=", actorId).execute();
     },
 

@@ -236,6 +236,13 @@ describe("a later run", () => {
     await w.db.destroy();
   });
 
+  it("counts an issue whose comments, or whose key over there, alone changed as updated", async () => {
+    const w = await world();
+    await w.run([issue(1), issue(2)]);
+    expect((await w.run([issue(1), issue(2, { key: "#2-moved" })], [comment(1, 11, day(3))])).report).toMatchObject({ updated: 2, unchanged: 0, commentsCreated: 1 });
+    await w.db.destroy();
+  });
+
   it("counts an issue whose parent alone changed as updated", async () => {
     const w = await world();
     await w.run([issue(1), issue(2)]);
@@ -447,6 +454,8 @@ describe("a run that fails", () => {
     expect(failed).toMatchObject({ outcome: "failed" });
     expect(failed).not.toHaveProperty("cursor");
     expect(failed!.error).toBeTruthy();
+    // It says what it did before it failed, and not what it took back.
+    expect(failed!.report).toMatchObject({ issues: 3, created: 1 });
     expect((await w.project()).mirror!.lastSyncedAt).toBe(good!.occurredAt);
 
     const { report } = await w.run([issue(2), issue(3), issue(4)]);

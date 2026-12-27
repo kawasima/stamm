@@ -131,6 +131,8 @@ export function projectBehaviors(ctx: Ctx): Pick<Behaviors, ProjectMethods> {
       if (args.visibility) q = q.where("project_categories.visibility", "=", args.visibility);
       if (args.lifecycle) q = q.where("project_categories.lifecycle", "=", args.lifecycle);
       if (args.parentProjectId) {
+        // The children of a project they cannot read are none, or the list would tell them it is there.
+        if (!(await canReadProject(ctx, args.parentProjectId, args.actorId))) return { items: [] };
         q = q
           .innerJoin("project_hierarchies", "project_hierarchies.child_project_id", "projects.id")
           .where("project_hierarchies.parent_project_id", "=", args.parentProjectId);

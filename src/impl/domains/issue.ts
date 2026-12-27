@@ -21,8 +21,8 @@ import { appendActivity } from "../timeline.js";
 import { recordEstimationChange, recordScheduleChange, recordStatusChange } from "../issue-events.js";
 import { notifyIssueEvent } from "../notifications.js";
 import { assertCanWrite, assertWritable, isGlobalAdmin, isMember, roleIdsOf, assertAssignable } from "../permissions.js";
-import { asMissing, assertCanReadIssue, assertCanWriteIssue, issueVisible, readableIssueIds } from "../issue-visibility.js";
-import { createdAt, issueMatches, updatedAt } from "../issue-filter.js";
+import { asMissing, assertCanReadIssue, assertCanWriteIssue, issueMatchesFor, issueVisible, readableIssueIds } from "../issue-visibility.js";
+import { createdAt, updatedAt } from "../issue-filter.js";
 import { listPage, nullsLast, text } from "../listing.js";
 import { assertTransitionAllowed, availableTransitions, resolveDefaultStatus, transitionsForScope } from "../workflow.js";
 import { validateCustomFields } from "./custom-field.js";
@@ -358,7 +358,7 @@ export function issueBehaviors(ctx: Ctx): Pick<Behaviors, IssueMethods> {
         .leftJoin("issue_schedules", "issue_schedules.issue_id", "issues.id")
         .selectAll("issues");
 
-      q = q.where(issueMatches(args.filter, ctx.now().slice(0, 10)));
+      q = q.where(await issueMatchesFor(ctx, args.actorId, args.filter));
       q = q.where(await issueVisible(ctx, args.actorId));
 
       const ref = (column: string) => ({ by: sql.ref(column), dir });

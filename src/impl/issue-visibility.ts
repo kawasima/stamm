@@ -1,7 +1,8 @@
 import { sql, type RawBuilder } from "kysely";
 import type { Ctx } from "./ctx.js";
 import { NotFoundError } from "./errors.js";
-import type { Permission } from "../schema/index.js";
+import type { IssueFilter, Permission } from "../schema/index.js";
+import { issueMatches } from "./issue-filter.js";
 import { assertCanWrite, isGlobalAdmin } from "./permissions.js";
 
 /**
@@ -111,6 +112,15 @@ export async function asMissing<T>(entity: string, id: string, gate: () => Promi
   } catch (err) {
     throw err instanceof NotFoundError ? new NotFoundError(entity, id) : err;
   }
+}
+
+/**
+ * issueMatches, for `actorId`: a filter on the children of an issue they cannot read
+ * matches nothing, so which issues hang under it does not tell them it is there.
+ */
+export async function issueMatchesFor(ctx: Ctx, actorId: string, f: IssueFilter): Promise<RawBuilder<boolean>> {
+  if (f.parentIssueId && !(await canReadIssue(ctx, f.parentIssueId, actorId))) return sql<boolean>`1 = 0`;
+  return issueMatches(f, ctx.now().slice(0, 10));
 }
 
 /** Of `userIds`, those who can read the issue. */

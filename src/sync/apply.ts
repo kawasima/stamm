@@ -30,7 +30,7 @@ export interface SyncTarget {
 export interface SyncResult {
   /** Counts of what was done, by name. */
   report: Record<string, number>;
-  /** Logins written under the sync user, with how many texts each has. */
+  /** Logins over there with no user here, with how many of the texts handed over in this run are theirs. */
   unmappedAuthors: Record<string, number>;
   /** Assignments dropped because the assignee has no user here. */
   unmappedAssignees: Record<string, number>;
@@ -140,17 +140,21 @@ async function mirrorOf(b: Behaviors, adminId: string, identifier: string, from:
  * Times are the other system's: each issue, comment and change of status is
  * written at the moment it happened there, in the order it happened.
  */
-export async function applyChanges(deps: SyncDeps, from: MirrorSource, target: SyncTarget, input: SourceChangesInput): Promise<SyncResult> {
+export async function applyChanges(
+  deps: SyncDeps, from: MirrorSource, target: SyncTarget, input: SourceChangesInput,
+  /** Filled with the counts as the run goes, so a run that fails can say what it did before. */
+  progress: Record<string, number> = {},
+): Promise<SyncResult> {
   const { behaviors: b, setClock } = deps;
   const atomically: NonNullable<Behaviors["atomically"]> = b.atomically ?? ((fn) => fn(b));
   const { changes, whole, skipped } = readChanges(input);
   const issues = lastOfEach(changes.issues).sort((x, y) => iso(x.createdAt).localeCompare(iso(y.createdAt)));
   const comments = lastOfEach(changes.comments).sort((x, y) => iso(x.createdAt).localeCompare(iso(y.createdAt)));
-  const report: Record<string, number> = {
+  const report: Record<string, number> = Object.assign(progress, {
     issues: issues.length, skipped: Object.keys(skipped).length, existing: 0, created: 0, updated: 0, unchanged: 0,
     commentsCreated: 0, commentsUpdated: 0, commentsSkipped: 0,
     parentsSet: 0, parentsRemoved: 0, parentsMissing: 0,
-  };
+  });
   const unmappedAuthors: Record<string, number> = {};
   const unmappedAssignees: Record<string, number> = {};
   setClock(undefined);
@@ -345,7 +349,9 @@ export async function applyChanges(deps: SyncDeps, from: MirrorSource, target: S
   };
 
   /** Comments of one issue, oldest first. `before` runs ahead of each, with the time it was written. */
-  const writeComments = async (t: Behaviors, issueId: string, isNew: boolean, ofIssue: SourceComment[], before?: (at: string) => Promise<void>): Promise<void> => {
+  /** Whether it wrote any. */
+  const writeComments = async (t: Behaviors, issueId: string, isNew: boolean, ofIssue: SourceComment[], before?: (at: string) => Promise<void>): Promise<boolean> => {
+    let wrote = false;
     const copied = new Map<string, { id: string; body: string; authorId: string }>();
     if (!isNew && ofIssue.length > 0) {
       const refs = await all((pagination) => t.listExternalComments({ actorId: A, mirrorId, issueId, pagination }));
@@ -363,12 +369,15 @@ export async function applyChanges(deps: SyncDeps, from: MirrorSource, target: S
         const made = await t.createComment({ issueId, actorId: userFor(c.author), body });
         await t.putExternalComment({ actorId: A, mirrorId, commentId: made.id, externalId: c.externalId, externalUrl: c.url });
         report.commentsCreated!++;
+        wrote = true;
       } else if (have.body !== body) {
         setClock(iso(c.updatedAt));
         await t.updateComment({ actorId: syncUserId, commentId: have.id, body });
         report.commentsUpdated!++;
+        wrote = true;
       }
     }
+    return wrote;
   };
 
   // --- Issues, oldest first, one transaction each ---
@@ -386,6 +395,8 @@ export async function applyChanges(deps: SyncDeps, from: MirrorSource, target: S
     const milestone = i.milestone ? milestoneIds.get(i.milestone.externalId) : undefined;
     const assigneeIds = unique(i.assignees.flatMap((a) => mapped.get(lower(a)) ?? []));
 
+    // Counts of an issue whose transaction is rolled back are taken back with it.
+    const counted = { ...report };
     await atomically(async (t) => {
       let issueId: string;
       let statusNow: string;
@@ -430,6 +441,7 @@ export async function applyChanges(deps: SyncDeps, from: MirrorSource, target: S
         if (await bringUpToDate(schedule, was.schedule ?? {}, () => t.setIssueSchedule({ ...by, ...present(schedule) }))) changed = true;
         if (ref.externalKey !== i.key || ref.externalUrl !== i.url) {
           known.set(i.externalId, await t.putExternalIssue({ actorId: A, mirrorId, issueId, externalId: i.externalId, externalKey: i.key, externalUrl: i.url }));
+          changed = true;
         }
         // Changes of status already written are told apart from new ones by when they happened.
         lastStatusAt = i.statusChanges?.length
@@ -457,9 +469,12 @@ export async function applyChanges(deps: SyncDeps, from: MirrorSource, target: S
           changed = true;
         }
       };
-      await writeComments(t, issueId, !ref, commentsOf.get(i.externalId) ?? [], moveUntil);
+      if (await writeComments(t, issueId, !ref, commentsOf.get(i.externalId) ?? [], moveUntil)) changed = true;
       await moveUntil();
       if (ref && changed) changedIssues.add(i.externalId);
+    }).catch((err: unknown) => {
+      Object.assign(report, counted);
+      throw err;
     });
   }
 
@@ -535,12 +550,13 @@ export async function runSync(deps: SyncDeps, connector: Connector, opts: SyncOp
     : undefined;
 
   /** Record the failure, if there is a mirror to record it on. Never hides the error it is about. */
+  const progress: Record<string, number> = {};
   const failed = async (err: unknown): Promise<void> => {
     if (opts.dryRun) return;
     try {
       setClock(undefined);
       const mirror = await mirrorOf(b, A, opts.project, from);
-      if (mirror) await b.recordSyncRun({ actorId: A, mirrorId: mirror.id, outcome: "failed", report: {}, error: (err instanceof Error ? err.message : String(err)).slice(0, 2000) });
+      if (mirror) await b.recordSyncRun({ actorId: A, mirrorId: mirror.id, outcome: "failed", report: progress, error: (err instanceof Error ? err.message : String(err)).slice(0, 2000) });
     } catch { /* the original error is the one to report */ }
   };
 
@@ -567,7 +583,7 @@ export async function runSync(deps: SyncDeps, connector: Connector, opts: SyncOp
 
   let result: SyncResult & { cursor: string };
   try {
-    result = withNotes(await applyChanges(deps, from, target, fetched.changes));
+    result = withNotes(await applyChanges(deps, from, target, fetched.changes, progress));
   } catch (err) {
     await failed(err);
     throw err;

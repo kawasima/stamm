@@ -58,6 +58,11 @@ describe("GitHub issues in the form the sync writes", () => {
     expect(notes).toEqual({ pullRequestsSkipped: 1 });
   });
 
+  it("leave out a comment on a pull request that was not read this time", () => {
+    const onPull = comment(9, 99, { html_url: `https://github.com/${REPO}/pull/9#issuecomment-99` });
+    expect(toChanges([issue(1)], [comment(1, 11), onPull]).changes.comments.map((c) => c.externalId)).toEqual(["11"]);
+  });
+
   it("are what the sync accepts", () => {
     const bug = { id: 5, name: "bug", color: "d73a4a", description: null };
     const { changes } = toChanges([issue(1), issue(2, { state: "closed", closed_at: "2026-01-05T00:00:00Z", labels: [bug] })], [comment(1, 11)], { labels: [bug], milestones: [] });

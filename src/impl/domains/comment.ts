@@ -7,8 +7,8 @@ import { makeCodec } from "../db/codec.js";
 import { appendActivity } from "../timeline.js";
 import { notifyIssueEvent, notifyMentions, resolveMentionRecipients } from "../notifications.js";
 import { assertOwnOrAdmin, isGlobalAdmin } from "../permissions.js";
-import { asMissing, assertCanReadIssue, assertCanWriteIssue, issueVisible } from "../issue-visibility.js";
-import { issueMatches } from "../issue-filter.js";
+import { asMissing, assertCanReadIssue, assertCanWriteIssue, issueMatchesFor, issueVisible } from "../issue-visibility.js";
+
 import { contains, listPage, stored } from "../listing.js";
 import { inTransaction } from "../tx.js";
 
@@ -116,7 +116,7 @@ export function commentBehaviors(ctx: Ctx): Pick<Behaviors, CommentMethods> {
         .select(["issues.project_id as of_project", "issues.key as of_key", "issues.number as of_number", "issues.subject as of_subject"])
         .where(await commentVisible(actorId));
       if (issueId !== undefined) q = q.where("comments.issue_id", "=", issueId);
-      if (issues !== undefined) q = q.where(issueMatches(issues, ctx.now().slice(0, 10)));
+      if (issues !== undefined) q = q.where(await issueMatchesFor(ctx, actorId, issues));
       if (authorIds) q = q.where("comments.author_id", "in", authorIds);
       if (occurredFrom) q = q.where("comments.occurred_at", ">=", stored(occurredFrom));
       if (occurredUntil) q = q.where("comments.occurred_at", "<", stored(occurredUntil));

@@ -104,7 +104,8 @@ export function toChanges(
           ...(i.parent_issue_url && lower(repositoryOf(i.parent_issue_url)) === lower(i.repository_url) ? { parentExternalId: numberOf(i.parent_issue_url) } : {}),
         };
       }),
-      comments: comments.filter((c) => !pulls.has(numberOf(c.issue_url))).map((c) => ({
+      // A comment on a pull request says so in its URL, whether or not the pull request was read this time.
+      comments: comments.filter((c) => !pulls.has(numberOf(c.issue_url)) && !c.html_url.includes("/pull/")).map((c) => ({
         externalId: commentIdOf(c.html_url),
         url: c.html_url,
         issueExternalId: numberOf(c.issue_url),
