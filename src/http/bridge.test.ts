@@ -69,10 +69,13 @@ describe("createBridge", () => {
   it("signs a new token per request, so a long-running client never sees one expire", async () => {
     const { upstream, keys } = await setup();
     const seen: string[] = [];
+    // The first request is signed a few seconds back, the next at the time it is: no waiting for a second to pass.
+    let clock = Date.now() - 5000;
     const port = await listen(
       createBridge({
         upstream,
         key: () => keys.adminKey as never,
+        now: () => clock,
         fetch: (async (u: never, init: RequestInit) => {
           seen.push((init.headers as Record<string, string>).authorization);
           return fetch(u, init);
@@ -81,7 +84,7 @@ describe("createBridge", () => {
     );
     const client = await viaBridge(`http://127.0.0.1:${port}/mcp`);
     await client.listTools();
-    await new Promise((r) => setTimeout(r, 1100));
+    clock = Date.now();
     await client.listTools();
     // iat has one-second resolution, so compare the first and last token.
     const iat = (h: string) => JSON.parse(Buffer.from(h.split(".")[1], "base64url").toString()).iat as number;

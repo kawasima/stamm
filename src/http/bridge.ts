@@ -47,6 +47,8 @@ export interface BridgeOptions {
   /** Max request body in bytes (default 1 MiB). */
   maxBodyBytes?: number;
   fetch?: typeof fetch;
+  /** The time in milliseconds that tokens are signed at (default: the time it is). */
+  now?: () => number;
 }
 
 const FORWARD_REQUEST_HEADERS = ["content-type", "accept", "mcp-protocol-version", "mcp-session-id"];
@@ -64,6 +66,7 @@ export function createBridge(opts: BridgeOptions): Server {
   const doFetch = opts.fetch ?? fetch;
   const ttl = opts.tokenTtlSec ?? 60;
   const maxBody = opts.maxBodyBytes ?? 1024 * 1024;
+  const now = opts.now ?? Date.now;
   let imported: { keyId: string; key: ReturnType<typeof importJWK> } | undefined;
 
   const sign = async (): Promise<string> => {
@@ -71,9 +74,9 @@ export function createBridge(opts: BridgeOptions): Server {
     if (imported?.keyId !== key.keyId) imported = { keyId: key.keyId, key: importJWK(key.privateKey as never, "EdDSA") };
     let jwt = new SignJWT({})
       .setProtectedHeader({ alg: "EdDSA", kid: key.keyId })
-      .setSubject(key.userId)
-      .setIssuedAt()
-      .setExpirationTime(`${ttl}s`);
+      .setSubject(key.userId);
+    const at = Math.floor(now() / 1000);
+    jwt = jwt.setIssuedAt(at).setExpirationTime(at + ttl);
     if (opts.issuer) jwt = jwt.setIssuer(opts.issuer);
     if (opts.audience) jwt = jwt.setAudience(opts.audience);
     return jwt.sign(await imported.key);
