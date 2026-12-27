@@ -4,6 +4,7 @@ import { createSqlBehaviors } from "../index.js";
 import { ensureBootstrapped } from "../bootstrap.js";
 import { createTestDb } from "../test-db.js";
 import { SIMPLE_TOOLS } from "../../mcp/catalog.js";
+import { toolAllowed } from "../../mcp/scope.js";
 
 const page = { pagination: { limit: 100 } };
 const SOURCE = "https://tracker.example/acme/widgets";
@@ -49,10 +50,11 @@ describe("making a project a mirror", () => {
     await w.db.destroy();
   });
 
-  it("exposes none of its writes as a tool, and its runs as one", () => {
+  it("exposes none of its writes as a tool, and its runs as one any key that reads the project may use", () => {
     const exposed = new Set(SIMPLE_TOOLS.map((t) => t.behavior));
     for (const name of ["createProjectMirror", "putExternalIssue", "putExternalComment", "putExternalUser", "recordSyncRun"]) expect(exposed, name).not.toContain(name);
     expect(SIMPLE_TOOLS.find((t) => t.name === "sync_run_list")?.annotations?.readOnlyHint).toBe(true);
+    expect(toolAllowed({ projectIds: ["p"], readOnly: true }, "sync_run_list", true)).toBe(true);
   });
 });
 

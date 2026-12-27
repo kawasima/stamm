@@ -22,6 +22,7 @@ export const PROJECT_SCOPED_TOOLS: ReadonlySet<string> = new Set([
   "iteration_get", "iteration_list", "iteration_progress",
   "time_get", "time_list", "time_summary", "time_log", "time_update", "time_delete",
   "activity_list", "activity_get",
+  "sync_run_list",
   "workflow_list", "status_default_get", "template_get", "template_list", "template_instantiate",
   // A notification inbox is the key user's own and is filtered by the key's projects.
   "notification_list", "notification_unread_count", "notification_read", "notification_read_all",
