@@ -34,11 +34,6 @@ export const GetUser = z.function()
   .args(z.object({ actorId: Id, userId: Id }))
   .returns(z.promise(PublicUser));
 
-/** Get a user by login name */
-export const GetUserByLogin = z.function()
-  .args(z.object({ login: z.string() }))
-  .returns(z.promise(User));
-
 /** Update user profile fields */
 export const UpdateUser = z.function()
   .args(z.object({

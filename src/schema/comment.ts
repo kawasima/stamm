@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { Event, Id, MarkdownContent, TargetRef, Timestamp } from "./common.js";
+import { Event, Id, MarkdownContent } from "./common.js";
 import { Issue } from "./issue.js";
 
 // ============================================================
@@ -21,15 +21,6 @@ export const CommentListItem = Comment.extend({
   issue: Issue.pick({ projectId: true, key: true, number: true, subject: true }),
 });
 
-/** Reaction (E) - reacting is an event */
-export const Reaction = z.object({
-  id: Id,
-  userId: Id,
-  emoji: z.string().min(1).max(50),
-  occurredAt: Timestamp,
-}).merge(TargetRef);
-
 export type CommentVisibility = z.infer<typeof CommentVisibility>;
 export type Comment = z.infer<typeof Comment>;
 export type CommentListItem = z.infer<typeof CommentListItem>;
-export type Reaction = z.infer<typeof Reaction>;

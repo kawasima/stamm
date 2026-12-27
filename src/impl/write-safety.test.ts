@@ -7,13 +7,29 @@ import { createSqlBehaviors } from "./index.js";
 import { world, type W } from "./test-world.js";
 import { SIMPLE_TOOLS } from "../mcp/catalog.js";
 import { CREATE, DELETE, UPDATE } from "../mcp/admin.js";
+import { registerIssueUpdateTool } from "../mcp/issue-update.js";
+import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { Behaviors } from "../mcp/behaviors.js";
+
+/** What issue_update writes through, given every field it takes: found by running it, so the list follows the code. */
+async function issueUpdateParts(): Promise<(keyof Behaviors)[]> {
+  let handler: ((raw: unknown) => Promise<unknown>) | undefined;
+  let fields: string[] = [];
+  const server = { registerTool: (_: string, cfg: { inputSchema: Record<string, unknown> }, h: typeof handler) => { fields = Object.keys(cfg.inputSchema); handler = h; } } as unknown as McpServer;
+  const called = new Set<keyof Behaviors>();
+  const recording = new Proxy({} as Behaviors, {
+    get: (_, name) => (name === "atomically" ? undefined : async () => { called.add(name as keyof Behaviors); return {}; }),
+  });
+  registerIssueUpdateTool(server, recording);
+  await handler!(Object.fromEntries(fields.map((f) => [f, null]))).catch(() => undefined);
+  return [...called].filter((n) => !/^(get|list)/.test(n));
+}
 
 /** Every behavior a client can write through: the tools, and what issue_update is made of. */
 const WRITES = [...new Set<keyof Behaviors>([
   ...SIMPLE_TOOLS.filter((t) => !t.annotations?.readOnlyHint).map((t) => t.behavior),
   ...[CREATE, UPDATE, DELETE].flatMap((m) => Object.values(m).map((e) => e.behavior)),
-  "updateIssue", "setIssueAssignees", "setIssueLabels", "setIssueCategory", "setIssueMilestone", "setIssueParent", "setIssueIteration", "setIssueSchedule", "setIssueEstimation", "setIssueProgress",
+  ...(await issueUpdateParts()),
 ])];
 
 /** Arguments with which each write succeeds for the insider or the admin. */

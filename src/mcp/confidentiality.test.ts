@@ -54,9 +54,12 @@ const READS: [string, keyof Behaviors, AnyContract][] = [
 
 async function leaks(w: W, b: Behaviors, actorId: string, secrets: string[], own: string[] = []): Promise<string[]> {
   const found = new Set<string>();
+  const untried: string[] = [];
   let answered = 0;
   for (const [name, behavior, contract] of READS) {
+    let tried = 0;
     for (const args of calls(w, contract)) {
+      tried++;
       const given = JSON.stringify(args);
       let refused = false;
       const result = await (b[behavior] as (a: unknown) => Promise<unknown>)({ actorId, ...args }).catch((e: Error) => { refused = true; return e.message; });
@@ -66,7 +69,10 @@ async function leaks(w: W, b: Behaviors, actorId: string, secrets: string[], own
       if (refused) continue;
       for (const s of secrets) if (s && !own.includes(s) && sent.includes(s)) found.add(`${name} (${Object.entries(args).filter(([k]) => k !== "pagination" && k !== "include").map(([k, v]) => `${k}=${JSON.stringify(v).slice(0, 14)}`).join(" ")}): ${s.length > 30 ? Object.entries(w.ids).find(([, l]) => l.includes(s))?.[0] ?? "event" : s}`);
     }
+    if (tried === 0) untried.push(name);
   }
+  // A read with an argument `calls` has no values for is never called, and would tell nothing here.
+  expect(untried).toEqual([]);
   expect(answered).toBeGreaterThan(100);
   return [...found];
 }

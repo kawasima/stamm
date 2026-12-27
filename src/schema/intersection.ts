@@ -131,12 +131,6 @@ export const IssueParent = Resource.extend({
   parentIssueId: Id,
 });
 
-// --- Category default assignee ---
-
-export const CategoryDefaultAssignee = Resource.extend({
-  categoryId: Id,
-  assigneeId: Id,
-});
 
 export type ProjectMemberJoin = z.infer<typeof ProjectMemberJoin>;
 export type ProjectMembership = z.infer<typeof ProjectMembership>;
@@ -158,4 +152,3 @@ export type IssueWatcher = z.infer<typeof IssueWatcher>;
 export type Unwatch = z.infer<typeof Unwatch>;
 export type ParentSetting = z.infer<typeof ParentSetting>;
 export type IssueParent = z.infer<typeof IssueParent>;
-export type CategoryDefaultAssignee = z.infer<typeof CategoryDefaultAssignee>;

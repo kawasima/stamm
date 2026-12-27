@@ -110,19 +110,6 @@ export const SetProjectParent = z.function()
   }))
   .returns(z.promise(ProjectHierarchy.nullable()));
 
-/** Get sub-projects of a project */
-export const ListSubProjects = z.function()
-  .args(z.object({
-    projectId: Id,
-    pagination: PaginationParams,
-  }))
-  .returns(z.promise(PaginatedResult(ProjectSeen)));
-
-/** Get ancestor chain (for breadcrumb) */
-export const GetProjectAncestors = z.function()
-  .args(z.object({ projectId: Id }))
-  .returns(z.promise(z.object({ ancestors: z.array(Project) })));
-
 // ============================================================
 // Project Membership
 // ============================================================

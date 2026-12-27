@@ -60,23 +60,6 @@ export const ListStatuses = z.function()
 // Workflow Transitions
 // ============================================================
 
-/** Create a workflow transition rule */
-export const CreateWorkflowTransition = z.function()
-  .args(z.object({
-    actorId: Id,
-    projectId: Id,
-    issueTypeId: Id,
-    fromStatusId: Id,
-    toStatusId: Id,
-    roleIds: z.array(Id),
-  }))
-  .returns(z.promise(WorkflowTransition));
-
-/** Delete a workflow transition rule */
-export const DeleteWorkflowTransition = z.function()
-  .args(z.object({ actorId: Id, transitionId: Id }))
-  .returns(z.promise(z.void()));
-
 /** List workflow transitions for a project and issue type */
 export const ListWorkflowTransitions = z.function()
   .args(z.object({

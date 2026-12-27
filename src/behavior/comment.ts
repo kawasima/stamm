@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { Id, MarkdownContent, PaginationParams, Timestamp } from "../schema/common.js";
-import { Comment, CommentListItem, CommentVisibility, Reaction } from "../schema/comment.js";
+import { Comment, CommentListItem, CommentVisibility } from "../schema/comment.js";
 import { IssueFilter } from "../schema/filter.js";
 import { PaginatedResult, SortDirection } from "./common.js";
 
@@ -64,37 +64,3 @@ export const ListComments = z.function()
     pagination: PaginationParams,
   }))
   .returns(z.promise(PaginatedResult(CommentListItem)));
-
-// ============================================================
-// Reactions (on comments, issues, or any target)
-// ============================================================
-
-/** Add a reaction to a target */
-export const AddReaction = z.function()
-  .args(z.object({
-    targetType: z.string().min(1),
-    targetId: Id,
-    actorId: Id,
-    emoji: z.string().min(1).max(50),
-  }))
-  .returns(z.promise(Reaction));
-
-/** Remove a reaction */
-export const RemoveReaction = z.function()
-  .args(z.object({
-    targetType: z.string().min(1),
-    targetId: Id,
-    actorId: Id,
-    emoji: z.string().min(1).max(50),
-  }))
-  .returns(z.promise(z.void()));
-
-/** List reactions on a target */
-export const ListReactions = z.function()
-  .args(z.object({
-    targetType: z.string().min(1),
-    targetId: Id,
-  }))
-  .returns(z.promise(z.object({
-    reactions: z.array(Reaction),
-  })));

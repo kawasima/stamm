@@ -1,40 +1,7 @@
 import { z } from "zod";
-import { DateString, Hours, Id, PaginationParams, SortOrder } from "../schema/common.js";
-import { TimeEntry, TimeEntryActivity } from "../schema/time-entry.js";
+import { DateString, Hours, Id, PaginationParams } from "../schema/common.js";
+import { TimeEntry } from "../schema/time-entry.js";
 import { PaginatedResult, SortDirection } from "./common.js";
-
-// ============================================================
-// Time Entry Activities
-// ============================================================
-
-/** Create a time entry activity type */
-export const CreateTimeEntryActivity = z.function()
-  .args(z.object({
-    actorId: Id,
-    name: z.string().min(1).max(100),
-    sortOrder: SortOrder.optional(),
-  }))
-  .returns(z.promise(TimeEntryActivity));
-
-/** Update a time entry activity type */
-export const UpdateTimeEntryActivity = z.function()
-  .args(z.object({
-    actorId: Id,
-    activityId: Id,
-    name: z.string().min(1).max(100).optional(),
-    sortOrder: SortOrder.optional(),
-  }))
-  .returns(z.promise(TimeEntryActivity));
-
-/** Delete a time entry activity type */
-export const DeleteTimeEntryActivity = z.function()
-  .args(z.object({ actorId: Id, activityId: Id }))
-  .returns(z.promise(z.void()));
-
-/** List all time entry activity types */
-export const ListTimeEntryActivities = z.function()
-  .args(z.object({ pagination: PaginationParams }))
-  .returns(z.promise(PaginatedResult(TimeEntryActivity)));
 
 // ============================================================
 // Time Entries

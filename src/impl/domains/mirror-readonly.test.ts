@@ -3,6 +3,8 @@ import { MirrorReadOnlyError, NotFoundError } from "../errors.js";
 import { createSqlBehaviors } from "../index.js";
 import type { Behaviors } from "../../mcp/behaviors.js";
 import { world } from "../test-world.js";
+import { SIMPLE_TOOLS } from "../../mcp/catalog.js";
+import { CREATE, DELETE, GET, LIST, UPDATE } from "../../mcp/admin.js";
 
 const page = { pagination: { limit: 100 } };
 const SOURCE = "https://tracker.example/acme/widgets";
@@ -112,9 +114,17 @@ const NOT_REFUSED: Record<string, string> = {
   createProjectMirror: "the sync's own", putExternalIssue: "the sync's own", putExternalComment: "the sync's own",
   putExternalUser: "the sync's own", putExternalRef: "the sync's own", recordSyncRun: "the sync's own",
 };
+/** Behaviors told apart as reads by their name; what the tools declare holds the name to it. */
 const READS = /^(get|list)/;
+const isRead = (behavior: string): boolean => READS.test(behavior) || NOT_REFUSED[behavior] === "writes nothing";
 
 describe("a mirrored project", () => {
+  it("tells a read from a write the way the tools declare it", () => {
+    for (const t of SIMPLE_TOOLS) expect(isRead(t.behavior), t.name).toBe(!!t.annotations?.readOnlyHint);
+    for (const e of [GET, LIST].flatMap((m) => Object.values(m))) expect(isRead(e.behavior), e.behavior).toBe(true);
+    for (const e of [CREATE, UPDATE, DELETE].flatMap((m) => Object.values(m))) expect(isRead(e.behavior), e.behavior).toBe(false);
+  });
+
   it("has every write accounted for: refused here, or left open for a reason", async () => {
     const m = await mirrored();
     const covered = new Set([...Object.keys(writes(m, m.b, m.A)), ...Object.keys(adminWrites(m, m.b, m.A))].map((k) => k.split(" ")[0]!));

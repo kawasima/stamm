@@ -12,7 +12,7 @@ type ResourceEntry = { contract: AnyContract; behavior: keyof Behaviors };
 type ResourceMap = Record<string, ResourceEntry>;
 
 /**
- * The eight config resources collapse their CRUD onto five generic admin_*
+ * The nine config resources collapse their CRUD onto five generic admin_*
  * tools. Each operation is one tool whose input is a discriminated union on
  * `resource`, so every resource keeps its own typed fields in the published
  * schema rather than hiding behind a loose object.

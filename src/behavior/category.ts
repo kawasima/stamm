@@ -1,7 +1,6 @@
 import { z } from "zod";
 import { Id, PaginationParams } from "../schema/common.js";
 import { Category } from "../schema/category.js";
-import { CategoryDefaultAssignee } from "../schema/intersection.js";
 import { PaginatedResult } from "./common.js";
 
 // ============================================================
@@ -45,20 +44,3 @@ export const ListCategories = z.function()
   }))
   .returns(z.promise(PaginatedResult(Category)));
 
-// ============================================================
-// Category Default Assignee
-// ============================================================
-
-/** Set the default assignee for a category */
-export const SetCategoryDefaultAssignee = z.function()
-  .args(z.object({
-    actorId: Id,
-    categoryId: Id,
-    assigneeId: Id,
-  }))
-  .returns(z.promise(CategoryDefaultAssignee));
-
-/** Remove the default assignee from a category */
-export const RemoveCategoryDefaultAssignee = z.function()
-  .args(z.object({ actorId: Id, categoryId: Id }))
-  .returns(z.promise(z.void()));

@@ -231,24 +231,6 @@ export const ListIssueEstimationHistory = z.function()
 // Assignment (supports multiple assignees)
 // ============================================================
 
-/** Assign a user to an issue */
-export const AssignIssue = z.function()
-  .args(z.object({
-    actorId: Id,
-    issueId: Id,
-    assigneeId: Id,
-  }))
-  .returns(z.promise(IssueAssignee));
-
-/** Unassign a user from an issue */
-export const UnassignIssue = z.function()
-  .args(z.object({
-    actorId: Id,
-    issueId: Id,
-    assigneeId: Id,
-  }))
-  .returns(z.promise(z.void()));
-
 /** Replace all assignees of an issue at once */
 export const SetIssueAssignees = z.function()
   .args(z.object({
@@ -258,32 +240,9 @@ export const SetIssueAssignees = z.function()
   }))
   .returns(z.promise(z.object({ assignees: z.array(IssueAssignee) })));
 
-/** List assignees of an issue */
-export const ListIssueAssignees = z.function()
-  .args(z.object({ issueId: Id }))
-  .returns(z.promise(z.object({ assignees: z.array(IssueAssignee) })));
-
 // ============================================================
 // Labeling
 // ============================================================
-
-/** Add a label to an issue */
-export const AddIssueLabel = z.function()
-  .args(z.object({
-    actorId: Id,
-    issueId: Id,
-    labelId: Id,
-  }))
-  .returns(z.promise(IssueLabel));
-
-/** Remove a label from an issue */
-export const RemoveIssueLabel = z.function()
-  .args(z.object({
-    actorId: Id,
-    issueId: Id,
-    labelId: Id,
-  }))
-  .returns(z.promise(z.void()));
 
 /** Replace all labels on an issue */
 export const SetIssueLabels = z.function()
@@ -292,11 +251,6 @@ export const SetIssueLabels = z.function()
     issueId: Id,
     labelIds: z.array(Id).max(200),
   }))
-  .returns(z.promise(z.object({ labels: z.array(IssueLabel) })));
-
-/** List labels on an issue */
-export const ListIssueLabels = z.function()
-  .args(z.object({ issueId: Id }))
   .returns(z.promise(z.object({ labels: z.array(IssueLabel) })));
 
 // ============================================================
@@ -370,14 +324,6 @@ export const UnwatchIssue = z.function()
   }))
   .returns(z.promise(z.void()));
 
-/** Check if a user is watching an issue */
-export const IsWatchingIssue = z.function()
-  .args(z.object({
-    issueId: Id,
-    userId: Id,
-  }))
-  .returns(z.promise(z.object({ watching: z.boolean() })));
-
 /** List watchers of an issue */
 export const ListIssueWatchers = z.function()
   .args(z.object({ actorId: Id, issueId: Id }))
@@ -414,40 +360,3 @@ export const SetIssueProgress = z.function()
     doneRatio: Percentage,
   }))
   .returns(z.promise(IssueProgress));
-
-// ============================================================
-// Bulk Operations
-// ============================================================
-
-/** Bulk update multiple issues at once */
-export const BulkUpdateIssues = z.function()
-  .args(z.object({
-    actorId: Id,
-    issueIds: z.array(Id).min(1).max(1000),
-    priorityId: Id.optional(),
-    issueTypeId: Id.optional(),
-    assigneeIds: z.array(Id).max(200).optional(),
-    labelIds: z.array(Id).max(200).optional(),
-    milestoneId: Id.optional(),
-    categoryId: Id.optional(),
-    statusId: Id.optional(),
-    dueDate: DateString.optional(),
-    visibility: IssueVisibility.optional(),
-  }))
-  .returns(z.promise(z.object({
-    updated: z.array(Issue),
-    failed: z.array(z.object({
-      issueId: Id,
-      reason: z.string(),
-    })),
-  })));
-
-/** Bulk delete multiple issues */
-export const BulkDeleteIssues = z.function()
-  .args(z.object({
-    actorId: Id,
-    issueIds: z.array(Id).min(1).max(1000),
-  }))
-  .returns(z.promise(z.object({
-    deletedCount: z.number().int(),
-  })));
