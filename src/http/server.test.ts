@@ -204,7 +204,9 @@ describe("createHttpServer", () => {
     it("can be turned off", async () => {
       const w = await limited(false);
       expect(new Set(await w.statuses(20, w.member))).toEqual(new Set([200]));
-      expect((await w.post(w.member, Array.from({ length: 300 }, (_, i) => w.call(i + 1)))).status).toBe(200);
+      expect((await w.post(w.member, Array.from({ length: 100 }, (_, i) => w.call(i + 1)))).status).toBe(200);
+      // A batch still has a bound, the one the MCP SDK keeps.
+      expect((await w.post(w.member, Array.from({ length: 101 }, (_, i) => w.call(i + 1)))).status).toBe(413);
     });
   });
 });

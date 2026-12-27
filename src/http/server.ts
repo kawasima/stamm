@@ -50,6 +50,8 @@ export interface HttpServerOptions {
 }
 
 const DEFAULT_MAX_BODY_BYTES = 1024 * 1024;
+/** The most calls one request may carry, limits or not: the MCP SDK refuses more. */
+const MAX_BATCH = 100;
 const DEFAULT_CALLS_PER_MINUTE = 600;
 const DEFAULT_FAILURES_PER_MINUTE = 60;
 /** Slowloris guards: cap how long headers and a whole request may take. */
@@ -198,9 +200,10 @@ export function createHttpServer(opts: HttpServerOptions): Server {
         }
 
         const parsedBody = req.method === "POST" ? await readJson(req, maxBodyBytes) : undefined;
-        if (limits && Array.isArray(parsedBody) && parsedBody.length > 1) {
-          if (parsedBody.length > limits.calls.maxBatch) throw new PayloadTooLargeError(`a batch may hold at most ${limits.calls.maxBatch} calls`);
-          limits.calls.spend(keyId, parsedBody.length - 1, now());
+        if (Array.isArray(parsedBody) && parsedBody.length > 1) {
+          const most = Math.min(MAX_BATCH, limits?.calls.maxBatch ?? MAX_BATCH);
+          if (parsedBody.length > most) throw new PayloadTooLargeError(`a batch may hold at most ${most} calls`);
+          limits?.calls.spend(keyId, parsedBody.length - 1, now());
         }
 
         const served = restricted ? opts.scopedBehaviors!(scope) : opts.behaviors;
