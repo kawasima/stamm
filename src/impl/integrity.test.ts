@@ -34,6 +34,7 @@ describe("the schema", () => {
     "activity_entries.target_id": "any type", "attachments.target_id": "any type", "notifications.target_id": "any type",
     "time_entries.activity_id": "free text", "user_credentials.key_id": "its own name",
     "external_issues.external_id": "its name elsewhere", "external_comments.external_id": "its name elsewhere",
+    "external_labels.external_id": "its name elsewhere", "external_milestones.external_id": "its name elsewhere",
   };
   it("declares every reference, so none is left to be remembered", async () => {
     const db = await createTestDb();

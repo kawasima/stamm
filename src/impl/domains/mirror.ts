@@ -1,5 +1,5 @@
 import { sql } from "kysely";
-import { ExternalComment, ExternalIssue, ExternalUser, ProjectMirror, SyncRun } from "../../schema/index.js";
+import { ExternalComment, ExternalIssue, ExternalRef, ExternalUser, ProjectMirror, SyncRun } from "../../schema/index.js";
 import type { Behaviors } from "../../mcp/behaviors.js";
 import type { Ctx } from "../ctx.js";
 import { ConflictError, ForbiddenError, NotFoundError } from "../errors.js";
@@ -10,7 +10,13 @@ import { assertCanReadProject, canReadProject } from "../permissions.js";
 type MirrorMethods =
   | "createProjectMirror" | "getProjectMirror"
   | "putExternalIssue" | "listExternalIssues" | "putExternalComment" | "listExternalComments"
-  | "putExternalUser" | "listExternalUsers" | "recordSyncRun" | "listSyncRuns";
+  | "putExternalUser" | "listExternalUsers" | "putExternalRef" | "listExternalRefs" | "recordSyncRun" | "listSyncRuns";
+
+/** Where each kind of ref is kept, and the column naming the thing here. */
+const REFS = {
+  label: { table: "external_labels", column: "label_id", things: "labels", entity: "Label" },
+  milestone: { table: "external_milestones", column: "milestone_id", things: "milestones", entity: "Milestone" },
+} as const;
 
 export function mirrorBehaviors(ctx: Ctx): Pick<Behaviors, MirrorMethods> {
   const db = ctx.db;
@@ -116,6 +122,25 @@ export function mirrorBehaviors(ctx: Ctx): Pick<Behaviors, MirrorMethods> {
       await seenMirror(actorId, mirrorId);
       const page = await listPage(db.selectFrom("external_users").selectAll().where("mirror_id", "=", mirrorId), { name: "external users", keys: [] }, "id", pagination);
       return { items: page.items.map((r) => userCodec.decode(r)), nextCursor: page.nextCursor };
+    },
+
+    putExternalRef: async ({ mirrorId, kind, targetId, externalId }) => {
+      assertSync();
+      const mirror = await loadMirror(mirrorId);
+      const { table, column, things, entity } = REFS[kind];
+      const thing = await adb.selectFrom(things).select("project_id").where("id", "=", targetId).executeTakeFirst();
+      if (!thing || thing.project_id !== mirror.projectId) throw new NotFoundError(entity, targetId);
+      const codec = { encode: (r: { id: string; mirrorId: string; targetId: string; externalId: string }) => ({ id: r.id, mirror_id: r.mirrorId, [column]: r.targetId, external_id: r.externalId }), decode: (r: Record<string, unknown>) => r as never };
+      // What over there it stands for is one thing here at a time: a new copy takes the id from an old one.
+      await adb.deleteFrom(table).where("mirror_id", "=", mirrorId).where("external_id", "=", externalId).where(column, "!=", targetId).execute();
+      return put(table, codec, { [column]: targetId }, (id) => ExternalRef.parse({ id, mirrorId, kind, targetId, externalId }));
+    },
+
+    listExternalRefs: async ({ actorId, mirrorId, kind, pagination }) => {
+      await seenMirror(actorId, mirrorId);
+      const { table, column } = REFS[kind];
+      const page = await listPage(adb.selectFrom(table).selectAll().where("mirror_id", "=", mirrorId), { name: `external ${kind}s`, keys: [] }, "id", pagination);
+      return { items: page.items.map((r: Record<string, unknown>) => ExternalRef.parse({ id: r.id, mirrorId: r.mirror_id, kind, targetId: r[column], externalId: r.external_id })), nextCursor: page.nextCursor };
     },
 
     recordSyncRun: async ({ mirrorId, outcome, cursor, report, error }) => {

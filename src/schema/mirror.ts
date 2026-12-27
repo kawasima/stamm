@@ -47,6 +47,21 @@ export const ExternalUser = Resource.extend({
   userId: Id,
 });
 
+/** What a mirror copies, besides issues and comments, as things of their own over there. */
+export const ExternalKind = z.enum(["label", "milestone"]);
+
+/**
+ * Which label or milestone over there one here is the copy of. Names change over
+ * there; what the other system calls it by does not.
+ */
+export const ExternalRef = Resource.extend({
+  mirrorId: Id,
+  kind: ExternalKind,
+  /** The label or milestone here. */
+  targetId: Id,
+  externalId: z.string().min(1).max(500),
+});
+
 export const SyncOutcome = z.enum(["succeeded", "failed"]);
 
 /**

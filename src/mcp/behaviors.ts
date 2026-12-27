@@ -221,6 +221,8 @@ export interface Behaviors {
   listExternalComments: Fn<typeof B.ListExternalComments>;
   putExternalUser: Fn<typeof B.PutExternalUser>;
   listExternalUsers: Fn<typeof B.ListExternalUsers>;
+  putExternalRef: Fn<typeof B.PutExternalRef>;
+  listExternalRefs: Fn<typeof B.ListExternalRefs>;
   recordSyncRun: Fn<typeof B.RecordSyncRun>;
   listSyncRuns: Fn<typeof B.ListSyncRuns>;
 

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { SourceChanges } from "../model.js";
-import { githubConnector, toChanges, type GitHubComment, type GitHubIssue } from "./github.js";
+import { githubConnector, toChanges, type GitHubComment, type GitHubIssue, type GitHubLabel, type GitHubMilestone } from "./github.js";
 
 const REPO = "acme/app";
 const url = (n: number) => `https://github.com/${REPO}/issues/${n}`;
@@ -18,21 +18,21 @@ describe("GitHub issues in the form the sync writes", () => {
   it("carry what GitHub says of them", () => {
     const { changes } = toChanges([issue(1, {
       state: "closed", state_reason: "completed", closed_at: "2026-01-05T00:00:00Z", assignees: [{ login: "Me" }],
-      labels: [{ name: "bug", color: "d73a4a", description: "Broken" }, { name: "odd", color: "nope", description: null }],
-      milestone: { title: "v1", description: null, due_on: "2026-02-01T08:00:00Z", state: "closed" },
+      labels: [{ id: 5, name: "bug", color: "d73a4a", description: "Broken" }, { id: 6, name: "odd", color: "nope", description: null }],
+      milestone: { number: 3, title: "v1", description: null, due_on: "2026-02-01T08:00:00Z", state: "closed" },
       parent_issue_url: `https://api.github.com/repos/${REPO}/issues/7`,
     })], []);
     expect(changes.issues).toEqual([{
       externalId: "1", key: "acme/app#1", url: url(1), title: "Issue 1", body: "Body 1", author: "octo", assignees: ["Me"],
       createdAt: "2026-01-01T00:00:00Z", updatedAt: "2026-01-01T00:00:00Z", status: { closed: true }, closedAt: "2026-01-05T00:00:00Z",
-      labels: [{ name: "bug", color: "#d73a4a", description: "Broken" }, { name: "odd" }],
-      milestone: { name: "v1", closed: true, dueDate: "2026-02-01" }, parentExternalId: "7",
+      labels: [{ externalId: "5", name: "bug", color: "#d73a4a", description: "Broken" }, { externalId: "6", name: "odd" }],
+      milestone: { externalId: "3", name: "v1", closed: true, dueDate: "2026-02-01" }, parentExternalId: "7",
     }]);
   });
 
   it("say so with a label when closed as not planned, name a deleted author ghost, and leave an empty body out", () => {
     const { changes } = toChanges([issue(1, { state: "closed", state_reason: "not_planned", closed_at: "2026-01-06T00:00:00Z", user: null, body: null })], [comment(1, 11, { user: null, body: null })]);
-    expect(changes.issues[0]).toMatchObject({ author: "ghost", labels: [{ name: "not planned", color: "#ededed" }] });
+    expect(changes.issues[0]).toMatchObject({ author: "ghost", labels: [{ externalId: "state:not_planned", name: "not planned", color: "#ededed" }] });
     expect(changes.issues[0]).not.toHaveProperty("body");
     expect(changes.comments).toEqual([{ externalId: "11", url: `${url(1)}#issuecomment-11`, issueExternalId: "1", author: "ghost", createdAt: "2026-01-02T00:00:00Z", updatedAt: "2026-01-03T00:00:00Z" }]);
   });
@@ -59,27 +59,47 @@ describe("GitHub issues in the form the sync writes", () => {
   });
 
   it("are what the sync accepts", () => {
-    const { changes } = toChanges([issue(1), issue(2, { state: "closed", closed_at: "2026-01-05T00:00:00Z", labels: [{ name: "bug", color: "d73a4a", description: null }] })], [comment(1, 11)]);
+    const bug = { id: 5, name: "bug", color: "d73a4a", description: null };
+    const { changes } = toChanges([issue(1), issue(2, { state: "closed", closed_at: "2026-01-05T00:00:00Z", labels: [bug] })], [comment(1, 11)], { labels: [bug], milestones: [] });
     expect(() => SourceChanges.parse(changes)).not.toThrow();
+  });
+
+  it("tell every label and milestone of the repository, a label for not planned among them", () => {
+    const { changes } = toChanges([], [], {
+      labels: [{ id: 5, name: "not planned", color: "000000", description: null }],
+      milestones: [{ number: 2, title: "v2", description: "Next", due_on: null, state: "open" }],
+    });
+    // A label of the repository named "not planned" is a label of its own, not the one GitHub's state stands for.
+    expect(changes.labels).toEqual([
+      { externalId: "5", name: "not planned", color: "#000000" },
+      { externalId: "state:not_planned", name: "not planned", color: "#ededed", description: "Closed on GitHub as not planned" },
+    ]);
+    expect(changes.milestones).toEqual([{ externalId: "2", name: "v2", description: "Next", closed: false }]);
   });
 });
 
 describe("the GitHub connector", () => {
-  const reading = (issues: GitHubIssue[] = [], comments: GitHubComment[] = []) => {
+  const reading = (issues: GitHubIssue[] = [], comments: GitHubComment[] = [], labels: GitHubLabel[] = [], milestones: GitHubMilestone[] = []) => {
     const paths: string[] = [];
-    const read = async <T>(path: string): Promise<T[]> => { paths.push(path); return (path.includes("/issues/comments") ? comments : issues) as T[]; };
+    const read = async <T>(path: string): Promise<T[]> => {
+      paths.push(path);
+      return (path.includes("/issues/comments") ? comments : path.includes("/labels") ? labels : path.includes("/milestones") ? milestones : issues) as T[];
+    };
     return { paths, connector: githubConnector(read, () => new Date("2026-03-01T12:00:00.000Z")) };
   };
 
   it("reads everything the first time, and what was updated since the cursor afterwards", async () => {
     const { paths, connector } = reading([issue(1)], [comment(1, 11)]);
     const first = await connector.fetch(REPO);
-    expect(paths).toEqual([`repos/${REPO}/issues?state=all&per_page=100&direction=asc`, `repos/${REPO}/issues/comments?per_page=100`]);
+    const whole = [`repos/${REPO}/labels?per_page=100`, `repos/${REPO}/milestones?state=all&per_page=100`];
+    expect(paths).toEqual([`repos/${REPO}/issues?state=all&per_page=100&direction=asc`, `repos/${REPO}/issues/comments?per_page=100`, ...whole]);
     expect(first.changes.issues).toHaveLength(1);
     await connector.fetch(REPO, first.cursor);
-    expect(paths.slice(2)).toEqual([
+    // Labels and milestones have no "since": they are read whole each time.
+    expect(paths.slice(4)).toEqual([
       `repos/${REPO}/issues?state=all&per_page=100&direction=asc&since=2026-03-01T11%3A50%3A00.000Z`,
       `repos/${REPO}/issues/comments?per_page=100&since=2026-03-01T11%3A50%3A00.000Z`,
+      ...whole,
     ]);
   });
 

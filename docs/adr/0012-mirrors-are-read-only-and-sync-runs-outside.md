@@ -77,6 +77,18 @@ parent outside the mirror is no parent here. Where stamm cannot be without a val
 priorities are matched by name and made when missing; a new status is done when the
 other system calls it closed, and to-do otherwise.
 
+Labels and milestones belong to the project, as they do over there, so they are known
+by what the other system calls them, not by name: a rename over there, in case alone
+too, renames the copy here, and two labels of one name over there stay two. When a
+connector can tell every label and milestone there is, it does, and one here that
+stands for none of them is removed. GitHub reads both whole on every run; they are
+few, and have no "since".
+
+A thing the neutral form cannot hold (a title too long, a URL that is none) is set
+aside with why, and the run goes on; it is written once it changes over there into
+something stamm can hold. A list told whole that lost one this way is not taken as
+whole.
+
 ## Consequences
 
 - An admin cannot fix a typo in a mirrored issue. That is the point; the fix is made
@@ -87,7 +99,7 @@ other system calls it closed, and to-do otherwise.
 - No issue or comment is deleted. One deleted over there stays here, since a run sees
   only what changed. What is taken off over there is taken off here: an issue's
   labels, assignees, milestone, dates and parent, a milestone's due date and
-  description, a label's description. Estimates are not copied: nothing here takes
+  description, a label's description, and labels and milestones themselves. Estimates are not copied: nothing here takes
   one away, so a copy could not follow one taken away over there. Attachments'
   contents and logged time are not copied either.
 - A connector has to report an issue whose parent changed. If it does not, a run can
@@ -97,9 +109,13 @@ other system calls it closed, and to-do otherwise.
   progress" has to be recategorized by an admin, once.
 - Statuses, issue types and priorities are the workspace's, so mirroring a tracker
   with its own adds to what every project can use.
-- The first run after `--map` is forgotten rewrites every text of that person with a
-  line naming them, and takes their assignments off. `--dry-run` does the whole run in a transaction and rolls it
-  back, so its report is exact; run it first.
+- Who wrote a copy here is fixed when it is made. A text the sync user wrote keeps
+  the line naming its author over there, even after `--map` names who they are here;
+  only what they write from then on is theirs. The first run after `--map` is
+  forgotten takes their assignments off. `--dry-run` does the whole run in a
+  transaction and rolls it back, so its report is exact; run it first.
+- A connector without stable ids for labels and milestones cannot be written. Every
+  tracker this is meant for has them.
 - Projects made by `stamm-import-github` are converted by migration 0018. Who is who
   was never stored, so `--map` is given once more.
 - Running inside the server later would change who starts a run and nothing else:

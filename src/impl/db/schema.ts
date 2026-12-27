@@ -335,7 +335,23 @@ export interface Database {
   external_issues: ExternalIssuesTable;
   external_comments: ExternalCommentsTable;
   external_users: ExternalUsersTable;
+  external_labels: ExternalLabelsTable;
+  external_milestones: ExternalMilestonesTable;
   sync_runs: SyncRunsTable;
+}
+
+export interface ExternalLabelsTable {
+  id: string;
+  mirror_id: string;
+  label_id: string;
+  external_id: string;
+}
+
+export interface ExternalMilestonesTable {
+  id: string;
+  mirror_id: string;
+  milestone_id: string;
+  external_id: string;
 }
 
 export interface IssueScheduleChangesTable {

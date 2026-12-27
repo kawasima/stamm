@@ -62,17 +62,19 @@ async function imported() {
   });
   const github = {
     issues: [
-      gh(1, { state: "closed", state_reason: "completed", closed_at: "2026-01-05T00:00:00Z", labels: [{ name: "bug", color: "d73a4a", description: null }] }),
+      gh(1, { state: "closed", state_reason: "completed", closed_at: "2026-01-05T00:00:00Z", labels: [{ id: 5, name: "bug", color: "d73a4a", description: null }] }),
       gh(2, { user: { login: "Me" }, parent_issue_url: `https://api.github.com/repos/${REPO}/issues/1` }),
     ],
     comments: [ghComment(1, 11, "2026-01-03T00:00:00Z", "octo"), ghComment(2, 12, "2026-01-04T00:00:00Z", "Me")],
   };
   const sync = (opts: { userMap?: Record<string, string>; dryRun?: boolean } = {}) => {
-    const read = async <T>(path: string): Promise<T[]> => (path.includes("/issues/comments") ? github.comments : github.issues) as T[];
+    const read = async <T>(path: string): Promise<T[]> =>
+      (path.includes("/issues/comments") ? github.comments : path.includes("/labels") ? [{ id: 5, name: "bug", color: "d73a4a", description: null }] : path.includes("/milestones") ? [] : github.issues) as T[];
     return runSync({ behaviors: createSqlBehaviors(db, { now, silent: true, sync: true }), setClock: (t) => { clock = t; } }, githubConnector(read), { source: REPO, project: "app", ...opts });
   };
+  // The label GitHub's "not planned" stands for is made by the first run that reads every label; it is no change to what was imported.
   const state = async () => JSON.stringify(await Promise.all(["issues", "comments", "issue_labels", "issue_parents", "issue_status_changes", "activity_entries", "labels"]
-    .map((t) => raw.selectFrom(t).selectAll().orderBy("id").execute())));
+    .map((t) => raw.selectFrom(t).selectAll().orderBy("id").execute().then((rows) => (t === "labels" ? rows.filter((r) => r.name !== "not planned") : rows)))));
   return { raw, db, b, s, A, project, field, importer, one, two, byOcto, byMe, github, sync, state };
 }
 
@@ -102,7 +104,7 @@ describe("0018 a GitHub import becomes a mirror", () => {
     await migrateToLatest(w.raw);
     const before = await w.state();
     const dry = await w.sync({ userMap: { me: "member" }, dryRun: true });
-    expect(dry.report).toMatchObject({ issues: 2, existing: 2, created: 0, updated: 0, unchanged: 2, commentsCreated: 0, commentsUpdated: 0, parentsSet: 0, labelsCreated: 0 });
+    expect(dry.report).toMatchObject({ issues: 2, existing: 2, created: 0, updated: 0, unchanged: 2, commentsCreated: 0, commentsUpdated: 0, parentsSet: 0, labelsCreated: 1, labelsUpdated: 0, labelsRemoved: 0 });
     const { report } = await w.sync({ userMap: { me: "member" } });
     expect(report).toMatchObject({ created: 0, updated: 0, unchanged: 2, commentsCreated: 0, commentsUpdated: 0, parentsSet: 0 });
     expect((await w.state()) === before).toBe(true);

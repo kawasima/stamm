@@ -1,6 +1,7 @@
 import type { Behaviors } from "../mcp/behaviors.js";
+import type { z } from "zod";
 import type { ExternalIssue, ProjectMirror } from "../schema/index.js";
-import { SourceChanges, type Connector, type SourceChangesInput, type SourceComment, type SourceIssue, type SourceLabel, type SourceMilestone, type SourceStatus } from "./model.js";
+import { SourceComment, SourceIssue, SourceLabel, SourceMilestone, type Connector, type SourceChanges, type SourceChangesInput, type SourceStatus } from "./model.js";
 
 export interface SyncDeps {
   /** Behaviors that write as the sync and notify nobody (`sync` and `silent` in CtxOptions). */
@@ -33,6 +34,11 @@ export interface SyncResult {
   unmappedAuthors: Record<string, number>;
   /** Assignments dropped because the assignee has no user here. */
   unmappedAssignees: Record<string, number>;
+  /**
+   * What the connector handed over that stamm cannot hold, with why; each is
+   * written once it changes over there into something it can.
+   */
+  skipped: Record<string, string>;
 }
 
 /** Reads the user list before an admin is known; grants nothing. */
@@ -58,6 +64,33 @@ const sameSet = (a: string[], b: string[]): boolean => a.length === b.length && 
 const unique = <T>(xs: T[]): T[] => [...new Set(xs)];
 /** The last of each id, in the order they first came. */
 const lastOfEach = <T extends { externalId: string }>(xs: T[]): T[] => [...new Map(xs.map((x) => [x.externalId, x])).values()];
+
+/**
+ * Each thing the connector told, read on its own: one that stamm cannot hold is
+ * set aside under `skipped` instead of stopping every run until it changes. A
+ * list told whole that loses one is no longer whole, so nothing is removed for it.
+ */
+function readChanges(input: SourceChangesInput): { changes: SourceChanges; whole: { labels: boolean; milestones: boolean }; skipped: Record<string, string> } {
+  const skipped: Record<string, string> = {};
+  const each = <S extends z.ZodTypeAny>(kind: string, schema: S, items: unknown[] | undefined): z.infer<S>[] =>
+    (items ?? []).flatMap((item, at) => {
+      const read = schema.safeParse(item);
+      if (read.success) return [read.data];
+      const it = item as { key?: unknown; externalId?: unknown } | null;
+      const issue = read.error.issues[0]!;
+      skipped[`${kind} ${String(it?.key ?? it?.externalId ?? `#${at}`)}`] = `${issue.path.join(".")}: ${issue.message}`;
+      return [];
+    });
+  const issues = each("issue", SourceIssue, input.issues);
+  const comments = each("comment", SourceComment, input.comments);
+  const labels = each("label", SourceLabel, input.labels);
+  const milestones = each("milestone", SourceMilestone, input.milestones);
+  return {
+    changes: { issues, comments, labels, milestones },
+    whole: { labels: !!input.labels && labels.length === input.labels.length, milestones: !!input.milestones && milestones.length === input.milestones.length },
+    skipped,
+  };
+}
 
 /** Not there, null and empty are all nothing. */
 const nothing = (v: unknown): boolean => v === undefined || v === null || v === "";
@@ -91,7 +124,8 @@ async function mirrorOf(b: Behaviors, adminId: string, identifier: string, from:
   if (!project) return null;
   const mirror = await b.getProjectMirror({ actorId: adminId, projectId: project.id });
   if (!mirror) throw new Error(`Project "${identifier}" exists and is not a mirror; choose another identifier`);
-  if (mirror.system !== from.system || mirror.sourceUrl !== from.sourceUrl) {
+  // Trackers name a project in any case; the same project asked for as "Owner/Name" or "owner/name" is one.
+  if (mirror.system !== from.system || lower(mirror.sourceUrl) !== lower(from.sourceUrl)) {
     throw new Error(`Project "${identifier}" mirrors ${mirror.sourceUrl}, not ${from.sourceUrl}`);
   }
   return mirror;
@@ -109,11 +143,11 @@ async function mirrorOf(b: Behaviors, adminId: string, identifier: string, from:
 export async function applyChanges(deps: SyncDeps, from: MirrorSource, target: SyncTarget, input: SourceChangesInput): Promise<SyncResult> {
   const { behaviors: b, setClock } = deps;
   const atomically: NonNullable<Behaviors["atomically"]> = b.atomically ?? ((fn) => fn(b));
-  const changes = SourceChanges.parse(input);
+  const { changes, whole, skipped } = readChanges(input);
   const issues = lastOfEach(changes.issues).sort((x, y) => iso(x.createdAt).localeCompare(iso(y.createdAt)));
   const comments = lastOfEach(changes.comments).sort((x, y) => iso(x.createdAt).localeCompare(iso(y.createdAt)));
   const report: Record<string, number> = {
-    issues: issues.length, existing: 0, created: 0, updated: 0, unchanged: 0,
+    issues: issues.length, skipped: Object.keys(skipped).length, existing: 0, created: 0, updated: 0, unchanged: 0,
     commentsCreated: 0, commentsUpdated: 0, commentsSkipped: 0,
     parentsSet: 0, parentsRemoved: 0, parentsMissing: 0,
   };
@@ -216,26 +250,78 @@ export async function applyChanges(deps: SyncDeps, from: MirrorSource, target: S
   const typeIds = await byName("issueTypes", types, issues.flatMap((i) => (i.type ? [i.type] : [])), (t) => b.createIssueType({ actorId: A, name: t.name }));
   const priorityIds = await byName("priorities", priorities, issues.flatMap((i) => (i.priority ? [i.priority] : [])), (p) => b.createPriority({ actorId: A, name: p.name }));
 
-  const labelFields = (l: SourceLabel) => ({ color: l.color ?? DEFAULT_LABEL_COLOR, description: l.description ?? "" });
-  const labelIds = await byName(
-    "labels", await all((pagination) => b.listLabels({ actorId: A, projectId, pagination })), issues.flatMap((i) => i.labels),
-    (l) => b.createLabel({ actorId: A, projectId, name: l.name, ...labelFields(l) }),
-    (here, l) => bringUpToDate(labelFields(l), here, (patch) => b.updateLabel({ actorId: A, labelId: here.id, ...patch })),
-  );
-  const milestoneFields = (m: SourceMilestone) => ({ description: m.description ?? "", dueDate: m.dueDate ?? null });
-  const milestoneIds = await byName(
-    "milestones", await all((pagination) => b.listMilestones({ actorId: A, projectId, pagination })), issues.flatMap((i) => (i.milestone ? [i.milestone] : [])),
-    async (m) => {
-      const made = await b.createMilestone({ actorId: A, projectId, name: m.name, ...present(milestoneFields(m)) });
-      if (m.closed) await b.closeMilestone({ actorId: A, milestoneId: made.id });
-      return made;
+  /**
+   * Labels and milestones are found here by what the other system calls them,
+   * recorded as refs. One not known yet is taken from those here of its name that
+   * stand for nothing (copied before refs were kept), or made. Each is brought up
+   * to date, its name too. Told whole, one here that stands for none of them goes.
+   * Returns the id here of each external id.
+   */
+  const byRef = async <H extends { id: string; name: string }, W extends { externalId: string; name: string }>(
+    kind: "label" | "milestone", here: H[], told: W[], isWhole: boolean,
+    on: { create: (w: W) => Promise<{ id: string }>; update: (h: H, w: W) => Promise<boolean>; remove: (h: H) => Promise<unknown> },
+  ): Promise<Map<string, string>> => {
+    const count = { created: 0, updated: 0, removed: 0 };
+    const refs = new Map((await all((pagination) => b.listExternalRefs({ actorId: A, mirrorId, kind, pagination }))).map((r) => [r.targetId, r.externalId]));
+    const byExternal = new Map(here.flatMap((h) => (refs.has(h.id) ? [[refs.get(h.id)!, h] as const] : [])));
+    const unclaimed = here.filter((h) => !refs.has(h.id));
+    const ids = new Map<string, string>();
+    for (const w of lastOfEach(told)) {
+      let h = byExternal.get(w.externalId);
+      if (!h) {
+        const at = unclaimed.findIndex((u) => lower(u.name) === lower(w.name));
+        if (at >= 0) {
+          h = unclaimed.splice(at, 1)[0]!;
+          await b.putExternalRef({ actorId: A, mirrorId, kind, targetId: h.id, externalId: w.externalId });
+        }
+      }
+      if (h) {
+        if (await on.update(h, w)) count.updated++;
+        ids.set(w.externalId, h.id);
+      } else {
+        const made = await on.create(w);
+        await b.putExternalRef({ actorId: A, mirrorId, kind, targetId: made.id, externalId: w.externalId });
+        ids.set(w.externalId, made.id);
+        count.created++;
+      }
+    }
+    if (isWhole) {
+      const kept = new Set(ids.values());
+      for (const h of here) {
+        if (kept.has(h.id)) continue;
+        await on.remove(h);
+        count.removed++;
+      }
+    }
+    for (const [what, n] of Object.entries(count)) report[`${kind}s${what[0]!.toUpperCase()}${what.slice(1)}`] = n;
+    return ids;
+  };
+
+  const labelFields = (l: SourceLabel) => ({ name: l.name, color: l.color ?? DEFAULT_LABEL_COLOR, description: l.description ?? "" });
+  // Those the issues name first: a list told whole is the later word on each.
+  const labelIds = await byRef(
+    "label", await all((pagination) => b.listLabels({ actorId: A, projectId, pagination })), [...issues.flatMap((i) => i.labels), ...(changes.labels ?? [])], whole.labels, {
+      create: (l) => b.createLabel({ actorId: A, projectId, ...labelFields(l) }),
+      update: (here, l) => bringUpToDate(labelFields(l), here, (patch) => b.updateLabel({ actorId: A, labelId: here.id, ...patch })),
+      remove: (here) => b.deleteLabel({ actorId: A, labelId: here.id }),
     },
-    async (here, m) => {
-      const changed = await bringUpToDate(milestoneFields(m), here, (patch) => b.updateMilestone({ actorId: A, milestoneId: here.id, ...patch }));
-      if (m.closed === (here.status === "closed")) return changed;
-      if (m.closed) await b.closeMilestone({ actorId: A, milestoneId: here.id });
-      else await b.reopenMilestone({ actorId: A, milestoneId: here.id });
-      return true;
+  );
+  const milestoneFields = (m: SourceMilestone) => ({ name: m.name, description: m.description ?? "", dueDate: m.dueDate ?? null });
+  const milestoneIds = await byRef(
+    "milestone", await all((pagination) => b.listMilestones({ actorId: A, projectId, pagination })), [...issues.flatMap((i) => (i.milestone ? [i.milestone] : [])), ...(changes.milestones ?? [])], whole.milestones, {
+      create: async (m) => {
+        const made = await b.createMilestone({ actorId: A, projectId, ...present(milestoneFields(m)), name: m.name });
+        if (m.closed) await b.closeMilestone({ actorId: A, milestoneId: made.id });
+        return made;
+      },
+      update: async (here, m) => {
+        const changed = await bringUpToDate(milestoneFields(m), here, (patch) => b.updateMilestone({ actorId: A, milestoneId: here.id, ...patch }));
+        if (m.closed === (here.status === "closed")) return changed;
+        if (m.closed) await b.closeMilestone({ actorId: A, milestoneId: here.id });
+        else await b.reopenMilestone({ actorId: A, milestoneId: here.id });
+        return true;
+      },
+      remove: (here) => b.deleteMilestone({ actorId: A, milestoneId: here.id }),
     },
   );
 
@@ -245,20 +331,22 @@ export async function applyChanges(deps: SyncDeps, from: MirrorSource, target: S
   const commentsOf = new Map<string, SourceComment[]>();
   for (const c of comments) commentsOf.set(c.issueExternalId, [...(commentsOf.get(c.issueExternalId) ?? []), c]);
 
-  // --- Texts. An unmapped author is named in the text, without "@", so it is not a mention. ---
-  const descriptionOf = (i: SourceIssue): string => {
+  // --- Texts. What the sync user wrote names its author over there, without "@", so it is not a mention.
+  // It goes by who wrote the copy, not who would now: a login mapped later keeps its old texts under the
+  // sync user, and the name stays on them.
+  const descriptionOf = (i: SourceIssue, writer: string): string => {
     const body = i.body ?? "";
-    if (mapped.has(lower(i.author))) return body;
+    if (writer !== syncUserId) return body;
     return `> [${i.key}](${i.url}) by ${i.author}\n\n${body}`.trimEnd();
   };
-  const commentBodyOf = (c: SourceComment): string => {
-    const by = mapped.has(lower(c.author)) ? "" : ` by ${c.author}`;
+  const commentBodyOf = (c: SourceComment, writer: string): string => {
+    const by = writer !== syncUserId ? "" : ` by ${c.author}`;
     return `> [${from.label} comment](${c.url})${by}\n\n${c.body ?? ""}`.trimEnd();
   };
 
   /** Comments of one issue, oldest first. `before` runs ahead of each, with the time it was written. */
   const writeComments = async (t: Behaviors, issueId: string, isNew: boolean, ofIssue: SourceComment[], before?: (at: string) => Promise<void>): Promise<void> => {
-    const copied = new Map<string, { id: string; body: string }>();
+    const copied = new Map<string, { id: string; body: string; authorId: string }>();
     if (!isNew && ofIssue.length > 0) {
       const refs = await all((pagination) => t.listExternalComments({ actorId: A, mirrorId, issueId, pagination }));
       if (refs.length > 0) {
@@ -268,8 +356,8 @@ export async function applyChanges(deps: SyncDeps, from: MirrorSource, target: S
     }
     for (const c of ofIssue) {
       await before?.(iso(c.createdAt));
-      const body = commentBodyOf(c);
       const have = copied.get(c.externalId);
+      const body = commentBodyOf(c, have?.authorId ?? userFor(c.author));
       if (!have) {
         setClock(iso(c.createdAt));
         const made = await t.createComment({ issueId, actorId: userFor(c.author), body });
@@ -285,16 +373,17 @@ export async function applyChanges(deps: SyncDeps, from: MirrorSource, target: S
 
   // --- Issues, oldest first, one transaction each ---
   const parentWas = new Map<string, string | undefined>();
+  const changedIssues = new Set<string>();
   for (const i of issues) {
     const ref = known.get(i.externalId);
-    const fields = {
-      subject: i.title, description: descriptionOf(i),
+    const fields = (writer: string) => ({
+      subject: i.title, description: descriptionOf(i, writer),
       issueTypeId: i.type ? typeIds.get(lower(i.type.name))! : defaultType.id,
       priorityId: i.priority ? priorityIds.get(lower(i.priority.name))! : defaultPriority.id,
-    };
+    });
     const schedule = { startDate: i.startDate ?? null, dueDate: i.dueDate ?? null };
-    const labelIdsOf = unique(i.labels.map((l) => labelIds.get(lower(l.name))!));
-    const milestone = i.milestone ? milestoneIds.get(lower(i.milestone.name)) : undefined;
+    const labelIdsOf = unique(i.labels.map((l) => labelIds.get(l.externalId)!));
+    const milestone = i.milestone ? milestoneIds.get(i.milestone.externalId) : undefined;
     const assigneeIds = unique(i.assignees.flatMap((a) => mapped.get(lower(a)) ?? []));
 
     await atomically(async (t) => {
@@ -306,10 +395,11 @@ export async function applyChanges(deps: SyncDeps, from: MirrorSource, target: S
         // Without a history, an open issue is made in the status it has, and a closed one is closed afterwards.
         const initial = i.initialStatus ?? (i.statusChanges?.length || i.status.closed ? { closed: false } : i.status);
         setClock(iso(i.createdAt));
+        const writer = userFor(i.author);
+        const { description, ...core } = fields(writer);
         const made = await t.createIssue({
-          actorId: userFor(i.author), projectId, statusId: statusOf(initial), labelIds: labelIdsOf, assigneeIds,
-          subject: fields.subject, issueTypeId: fields.issueTypeId, priorityId: fields.priorityId,
-          ...present({ description: fields.description, milestoneId: milestone, ...schedule }),
+          actorId: writer, projectId, statusId: statusOf(initial), labelIds: labelIdsOf, assigneeIds, ...core,
+          ...present({ description, milestoneId: milestone, ...schedule }),
         });
         issueId = made.id;
         statusNow = made.statusId;
@@ -323,7 +413,7 @@ export async function applyChanges(deps: SyncDeps, from: MirrorSource, target: S
         statusNow = was.statusId;
         setClock(iso(i.updatedAt));
         const by = { actorId: syncUserId, issueId };
-        if (await bringUpToDate(fields, was, (patch) => t.updateIssue({ ...by, ...patch }))) changed = true;
+        if (await bringUpToDate(fields(was.authorId), was, (patch) => t.updateIssue({ ...by, ...patch }))) changed = true;
         if (!sameSet(was.labels.map((l) => l.id), labelIdsOf)) {
           await t.setIssueLabels({ ...by, labelIds: labelIdsOf });
           changed = true;
@@ -369,7 +459,7 @@ export async function applyChanges(deps: SyncDeps, from: MirrorSource, target: S
       };
       await writeComments(t, issueId, !ref, commentsOf.get(i.externalId) ?? [], moveUntil);
       await moveUntil();
-      if (ref) report[changed ? "updated" : "unchanged"]!++;
+      if (ref && changed) changedIssues.add(i.externalId);
     });
   }
 
@@ -390,7 +480,9 @@ export async function applyChanges(deps: SyncDeps, from: MirrorSource, target: S
     const parent = i.parentExternalId ? known.get(i.parentExternalId)?.issueId : undefined;
     if (i.parentExternalId && !parent) report.parentsMissing!++;
     const was = parentWas.get(i.externalId);
-    return was === parent ? [] : [{ at: iso(i.updatedAt), childIssueId: known.get(i.externalId)!.issueId, was, parent }];
+    if (was === parent) return [];
+    changedIssues.add(i.externalId);
+    return [{ at: iso(i.updatedAt), childIssueId: known.get(i.externalId)!.issueId, was, parent }];
   });
   // Every parent that changes is let go before any is taken, so issues that change places never pass through a loop.
   for (const m of moves) {
@@ -406,8 +498,11 @@ export async function applyChanges(deps: SyncDeps, from: MirrorSource, target: S
     report.parentsSet!++;
   }
 
+  // Counted once the parents are moved: one whose parent alone changed has changed.
+  for (const i of issues) if (parentWas.has(i.externalId)) report[changedIssues.has(i.externalId) ? "updated" : "unchanged"]!++;
+
   setClock(undefined);
-  return { report, unmappedAuthors, unmappedAssignees };
+  return { report, unmappedAuthors, unmappedAssignees, skipped };
 }
 
 export interface SyncOptions extends SyncTarget {

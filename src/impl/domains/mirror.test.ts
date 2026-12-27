@@ -35,6 +35,8 @@ describe("making a project a mirror", () => {
     await expect(w.b.putExternalIssue(w.ext)).rejects.toBeInstanceOf(ForbiddenError);
     await expect(w.b.putExternalUser({ actorId: w.A, mirrorId: w.mirror.id, externalLogin: "octocat", userId: w.A })).rejects.toBeInstanceOf(ForbiddenError);
     await expect(w.b.recordSyncRun({ actorId: w.A, mirrorId: w.mirror.id, outcome: "succeeded", report: {} })).rejects.toBeInstanceOf(ForbiddenError);
+    const label = await w.sync.createLabel({ actorId: w.A, projectId: w.project.id, name: "bug", color: "#000000" });
+    await expect(w.b.putExternalRef({ actorId: w.A, mirrorId: w.mirror.id, kind: "label", targetId: label.id, externalId: "1" })).rejects.toBeInstanceOf(ForbiddenError);
     expect(await w.b.getProjectMirror({ actorId: w.A, projectId: other.id })).toBeNull();
     await w.db.destroy();
   });
@@ -52,7 +54,7 @@ describe("making a project a mirror", () => {
 
   it("exposes none of its writes as a tool, and its runs as one any key that reads the project may use", () => {
     const exposed = new Set(SIMPLE_TOOLS.map((t) => t.behavior));
-    for (const name of ["createProjectMirror", "putExternalIssue", "putExternalComment", "putExternalUser", "recordSyncRun"]) expect(exposed, name).not.toContain(name);
+    for (const name of ["createProjectMirror", "putExternalIssue", "putExternalComment", "putExternalUser", "putExternalRef", "recordSyncRun"]) expect(exposed, name).not.toContain(name);
     expect(SIMPLE_TOOLS.find((t) => t.name === "sync_run_list")?.annotations?.readOnlyHint).toBe(true);
     const runs = SIMPLE_TOOLS.find((t) => t.name === "sync_run_list")!;
     expect(toolAllowed({ projectIds: ["p"], readOnly: true }, { readOnly: true, reach: runs.reach })).toBe(true);
@@ -134,6 +136,22 @@ describe("what a copy stands for", () => {
     await w.sync.putExternalUser({ actorId: w.A, mirrorId: w.mirror.id, externalLogin: "octocat", userId: w.s.memberId });
     await w.sync.putExternalUser({ actorId: w.A, mirrorId: w.mirror.id, externalLogin: "octocat", userId: w.A });
     expect((await w.b.listExternalUsers({ actorId: w.A, mirrorId: w.mirror.id, ...page })).items.map((u) => [u.externalLogin, u.userId])).toEqual([["octocat", w.A]]);
+    await w.db.destroy();
+  });
+});
+
+describe("a label or milestone over there", () => {
+  it("is one thing here at a time, in the mirror's own project", async () => {
+    const w = await world();
+    const make = (name: string) => w.sync.createLabel({ actorId: w.A, projectId: w.project.id, name, color: "#000000" });
+    const [old, fresh] = [await make("old"), await make("fresh")];
+    const put = (targetId: string) => w.sync.putExternalRef({ actorId: w.A, mirrorId: w.mirror.id, kind: "label", targetId, externalId: "7" });
+    await put(old.id);
+    await put(fresh.id);
+    const refs = await w.b.listExternalRefs({ actorId: w.A, mirrorId: w.mirror.id, kind: "label", pagination: { limit: 10 } });
+    expect(refs.items.map((r) => [r.targetId, r.externalId])).toEqual([[fresh.id, "7"]]);
+    const elsewhere = await w.sync.createLabel({ actorId: w.A, projectId: w.s.projectId, name: "x", color: "#000000" });
+    await expect(put(elsewhere.id)).rejects.toBeInstanceOf(NotFoundError);
     await w.db.destroy();
   });
 });

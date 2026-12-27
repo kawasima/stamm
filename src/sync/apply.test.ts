@@ -35,7 +35,7 @@ async function world() {
 
   /** What the connector was asked for, and what it hands over next. */
   const asked: (string | undefined)[] = [];
-  let next: { issues: Issue[]; comments: Comment[]; fail?: string } = { issues: [], comments: [] };
+  let next: SourceChangesInput & { fail?: string } = { issues: [], comments: [] };
   let runs = 0;
   const connector: Connector = {
     system: "fake", label: "Fake",
@@ -51,6 +51,11 @@ async function world() {
     next = { issues, comments };
     return start(opts);
   };
+  /** A run handed exactly these changes, labels and milestones told whole among them. */
+  const runChanges = (changes: SourceChangesInput, opts: Partial<SyncOptions> = {}) => {
+    next = changes;
+    return start(opts);
+  };
   /** A run in which reading the other system fails. */
   const runUnreadable = (message: string, opts: Partial<SyncOptions> = {}) => {
     next = { issues: [], comments: [], fail: message };
@@ -63,16 +68,16 @@ async function world() {
   const history = async (issueId: string) => (await b.listIssueStatusHistory({ actorId: A, issueId, pagination: { limit: 50 } })).items;
   const statusNames = async () => new Map((await b.listStatuses({ actorId: A, pagination: { limit: 100 } })).items.map((s) => [s.id, s.name]));
   const syncRuns = async () => (await b.listSyncRuns({ actorId: A, projectId: (await project()).id, pagination: { limit: 50 } })).items;
-  return { db, b, seed, A, asked, run, runUnreadable, project, list, commentsOf, history, statusNames, syncRuns, NOW };
+  return { db, b, seed, A, asked, run, runChanges, runUnreadable, project, list, commentsOf, history, statusNames, syncRuns, NOW };
 }
 
 describe("the first run", () => {
   it("makes the project a mirror and copies issues with their times, state, labels, milestone and parent", async () => {
     const w = await world();
     const { report } = await w.run([
-      issue(1, { status: { closed: true }, closedAt: day(5), labels: [{ name: "bug", color: "#d73a4a", description: "Broken" }], milestone: { name: "v1", dueDate: "2026-02-01", closed: true } }),
+      issue(1, { status: { closed: true }, closedAt: day(5), labels: [{ externalId: "bug", name: "bug", color: "#d73a4a", description: "Broken" }], milestone: { externalId: "v1", name: "v1", dueDate: "2026-02-01", closed: true } }),
       issue(2, { parentExternalId: "1" }),
-      issue(3, { labels: [{ name: "plain" }], startDate: "2026-01-10", dueDate: "2026-01-20" }),
+      issue(3, { labels: [{ externalId: "plain", name: "plain" }], startDate: "2026-01-10", dueDate: "2026-01-20" }),
     ], [comment(1, 11, day(2)), comment(1, 12, day(6))]);
     expect(report).toMatchObject({ issues: 3, created: 3, commentsCreated: 2, parentsSet: 1, labelsCreated: 2, milestonesCreated: 1, skippedOverThere: 1 });
 
@@ -193,7 +198,7 @@ describe("a later run", () => {
     const c = comment(1, 11, day(2));
     await w.run([issue(1), issue(2)], [c], { userMap: { me: "member" } });
     const { report } = await w.run(
-      [issue(1, { title: "Renamed", updatedAt: day(9), status: { closed: true }, closedAt: day(9), labels: [{ name: "bug" }], assignees: ["me"], dueDate: "2026-03-01" }), issue(2), issue(3)],
+      [issue(1, { title: "Renamed", updatedAt: day(9), status: { closed: true }, closedAt: day(9), labels: [{ externalId: "bug", name: "bug" }], assignees: ["me"], dueDate: "2026-03-01" }), issue(2), issue(3)],
       [{ ...c, body: "Edited", updatedAt: day(8) }, comment(1, 12, day(8))],
     );
     expect(report).toMatchObject({ created: 1, updated: 1, unchanged: 1, commentsCreated: 1, commentsUpdated: 1 });
@@ -205,7 +210,7 @@ describe("a later run", () => {
     expect((await w.commentsOf(first!.id)).map((x) => x.body.split("\n\n")[1])).toEqual(["Edited", "Comment 12"]);
     expect((await w.history(first!.id)).map((h) => h.occurredAt)).toEqual([at(1), at(9)]);
 
-    await w.run([issue(1, { title: "Renamed", updatedAt: day(12), labels: [{ name: "bug" }], assignees: ["me"], dueDate: "2026-03-01" })]);
+    await w.run([issue(1, { title: "Renamed", updatedAt: day(12), labels: [{ externalId: "bug", name: "bug" }], assignees: ["me"], dueDate: "2026-03-01" })]);
     expect((await w.list())[0]!.statusId).toBe(w.seed.statusIds.todo);
     expect((await w.history(first!.id)).map((h) => h.occurredAt)).toEqual([at(1), at(9), at(12)]);
     await w.db.destroy();
@@ -228,6 +233,100 @@ describe("a later run", () => {
     const [parent, child] = await w.list();
     expect(child!.parent!.id).toBe(parent!.id);
     expect((await w.run([issue(2, { parentExternalId: "1", updatedAt: day(4) })])).report).toMatchObject({ parentsSet: 0, unchanged: 1 });
+    await w.db.destroy();
+  });
+
+  it("counts an issue whose parent alone changed as updated", async () => {
+    const w = await world();
+    await w.run([issue(1), issue(2)]);
+    expect((await w.run([issue(1), issue(2, { parentExternalId: "1", updatedAt: day(4) })])).report).toMatchObject({ updated: 1, unchanged: 1, parentsSet: 1 });
+    await w.db.destroy();
+  });
+
+  it("keeps the author's name on what the sync user wrote, once their login is mapped", async () => {
+    const w = await world();
+    await w.run([issue(1)], [comment(1, 11, day(2))]);
+    const { report } = await w.run([issue(1)], [comment(1, 11, day(2))], { userMap: { octo: "member" } });
+    expect(report).toMatchObject({ updated: 0, unchanged: 1, commentsUpdated: 0 });
+    const [one] = await w.list();
+    expect(one!.description).toContain("by octo");
+    expect((await w.commentsOf(one!.id))[0]!.body).toContain("by octo");
+    // What they write from now on is theirs, and needs no name.
+    await w.run([issue(1), issue(2)], [comment(1, 12, day(3))]);
+    const [, two] = await w.list();
+    expect(two).toMatchObject({ authorId: w.seed.memberId, description: "Body 2" });
+    expect((await w.commentsOf(one!.id))[1]).toMatchObject({ authorId: w.seed.memberId, body: `> [Fake comment](${BASE}/issues/1#note-12)\n\nComment 12` });
+    await w.db.destroy();
+  });
+
+  it("finds the mirror whatever case its project is asked for in", async () => {
+    const w = await world();
+    await w.run([issue(1)]);
+    expect((await w.run([issue(1)], [], { source: "ACME/App" })).report).toMatchObject({ unchanged: 1 });
+    await w.db.destroy();
+  });
+
+  it("sets aside what stamm cannot hold, says why, and writes the rest", async () => {
+    const w = await world();
+    const result = await w.run([issue(1), issue(2, { title: "x".repeat(501) }), issue(3)], [comment(1, 11, day(2)), comment(1, 12, day(2), { url: "not a url" })]);
+    expect(result.report).toMatchObject({ created: 2, skipped: 2, commentsCreated: 1 });
+    expect(Object.keys(result.skipped)).toEqual(["issue #2", "comment 12"]);
+    expect(result.skipped["issue #2"]).toMatch(/^title: /);
+    expect((await w.syncRuns())[0]).toMatchObject({ outcome: "succeeded" });
+    // Once it changes into something stamm can hold, it is written.
+    expect((await w.run([issue(2, { title: "Shorter", updatedAt: day(9) })])).report).toMatchObject({ created: 1, skipped: 0 });
+    await w.db.destroy();
+  });
+});
+
+describe("labels and milestones", () => {
+  const bug = { externalId: "L1", name: "bug", color: "#d73a4a" };
+  const v1 = { externalId: "M1", name: "v1", closed: false };
+
+  it("are known by what the other system calls them: renamed, even in case alone, they stay the same here", async () => {
+    const w = await world();
+    await w.runChanges({ issues: [issue(1, { labels: [bug], milestone: v1 })], comments: [] });
+    const [before] = await w.list();
+    const { report } = await w.runChanges({ issues: [], comments: [], labels: [{ ...bug, name: "Bug" }], milestones: [{ ...v1, name: "V1.0" }] });
+    expect(report).toMatchObject({ labelsCreated: 0, labelsUpdated: 1, milestonesCreated: 0, milestonesUpdated: 1 });
+    const [after] = await w.list();
+    expect(after!.labels!.map((l) => [l.id, l.name])).toEqual([[before!.labels![0]!.id, "Bug"]]);
+    expect([after!.milestone!.id, after!.milestone!.name]).toEqual([before!.milestone!.id, "V1.0"]);
+    await w.db.destroy();
+  });
+
+  it("told whole, go here when they are gone over there, and come off the issues that had them", async () => {
+    const w = await world();
+    const p = async () => (await w.project()).id;
+    await w.runChanges({ issues: [issue(1, { labels: [bug], milestone: v1 })], comments: [], labels: [bug, { externalId: "L2", name: "kept" }], milestones: [v1] });
+    const { report } = await w.runChanges({ issues: [], comments: [], labels: [{ externalId: "L2", name: "kept" }], milestones: [] });
+    expect(report).toMatchObject({ labelsRemoved: 1, milestonesRemoved: 1 });
+    expect((await w.b.listLabels({ actorId: w.A, projectId: await p(), pagination: { limit: 10 } })).items.map((l) => l.name)).toEqual(["kept"]);
+    const [one] = await w.list();
+    expect(one!.labels).toEqual([]);
+    expect(one!.milestone ?? null).toBeNull();
+    // Not told whole, nothing is taken away for what was not told.
+    expect((await w.runChanges({ issues: [], comments: [] })).report).toMatchObject({ labelsRemoved: 0, milestonesRemoved: 0 });
+    await w.db.destroy();
+  });
+
+  it("are not taken away for a list that lost one stamm could not hold", async () => {
+    const w = await world();
+    await w.runChanges({ issues: [issue(1, { labels: [bug] })], comments: [], labels: [bug] });
+    const { report, skipped } = await w.runChanges({ issues: [], comments: [], labels: [{ externalId: "L9", name: "x".repeat(101) }] });
+    expect(Object.keys(skipped)).toEqual(["label L9"]);
+    expect(report).toMatchObject({ labelsRemoved: 0 });
+    await w.db.destroy();
+  });
+
+  it("of the same name are two things when they are two over there", async () => {
+    const w = await world();
+    const mine = { externalId: "L5", name: "not planned", color: "#000000" };
+    const state = { externalId: "state:not_planned", name: "not planned" };
+    await w.runChanges({ issues: [issue(1, { labels: [mine] }), issue(2, { labels: [state] })], comments: [], labels: [mine, state] });
+    const [one, two] = await w.list();
+    expect(one!.labels![0]!.id).not.toBe(two!.labels![0]!.id);
+    expect(one!.labels![0]!.color).toBe("#000000");
     await w.db.destroy();
   });
 });
@@ -265,11 +364,11 @@ describe("what people may do here", () => {
 describe("what was taken away over there", () => {
   it("is taken away here: a milestone, dates, a parent; and a milestone or label that changed is brought up to date", async () => {
     const w = await world();
-    const v1 = { name: "v1", closed: false };
-    await w.run([issue(1), issue(2, { parentExternalId: "1", milestone: v1, startDate: "2026-01-10", dueDate: "2026-01-20", labels: [{ name: "bug", color: "#d73a4a" }] })]);
+    const v1 = { externalId: "v1", name: "v1", closed: false };
+    await w.run([issue(1), issue(2, { parentExternalId: "1", milestone: v1, startDate: "2026-01-10", dueDate: "2026-01-20", labels: [{ externalId: "bug", name: "bug", color: "#d73a4a" }] })]);
     const { report } = await w.run([
       issue(2, { updatedAt: day(6) }),
-      issue(3, { milestone: { name: "v1", closed: true, dueDate: "2026-02-01", description: "First" }, labels: [{ name: "bug", color: "#000000", description: "Broken" }] }),
+      issue(3, { milestone: { externalId: "v1", name: "v1", closed: true, dueDate: "2026-02-01", description: "First" }, labels: [{ externalId: "bug", name: "bug", color: "#000000", description: "Broken" }] }),
     ]);
     expect(report).toMatchObject({ updated: 1, created: 1, parentsRemoved: 1, parentsSet: 0, milestonesCreated: 0, milestonesUpdated: 1, labelsCreated: 0, labelsUpdated: 1 });
     const [, second, third] = await w.list();
@@ -282,14 +381,14 @@ describe("what was taken away over there", () => {
     expect(third!.labels).toMatchObject([{ name: "bug", color: "#000000", description: "Broken" }]);
 
     // A milestone told without a due date or description has none.
-    expect((await w.run([issue(3, { milestone: v1, labels: [{ name: "bug", color: "#000000" }] })])).report).toMatchObject({ milestonesUpdated: 1, labelsUpdated: 1 });
+    expect((await w.run([issue(3, { milestone: v1, labels: [{ externalId: "bug", name: "bug", color: "#000000" }] })])).report).toMatchObject({ milestonesUpdated: 1, labelsUpdated: 1 });
     const reopened = (await w.list())[2]!;
     expect(reopened.milestone).toMatchObject({ status: "open" });
     expect(reopened.milestone).not.toHaveProperty("dueDate");
     expect(reopened.milestone!.description ?? "").toBe("");
     expect(reopened.labels![0]!.description ?? "").toBe("");
     // Nothing more to take: the same again changes nothing.
-    expect((await w.run([issue(2, { updatedAt: day(6) }), issue(3, { milestone: v1, labels: [{ name: "bug", color: "#000000" }] })])).report).toMatchObject({ unchanged: 2, updated: 0, parentsRemoved: 0, milestonesUpdated: 0, labelsUpdated: 0 });
+    expect((await w.run([issue(2, { updatedAt: day(6) }), issue(3, { milestone: v1, labels: [{ externalId: "bug", name: "bug", color: "#000000" }] })])).report).toMatchObject({ unchanged: 2, updated: 0, parentsRemoved: 0, milestonesUpdated: 0, labelsUpdated: 0 });
     await w.db.destroy();
   });
 

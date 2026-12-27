@@ -24,13 +24,18 @@ export const SourceStatus = z.object({
   closed: z.boolean(),
 });
 
+/** What the other system calls a label or a milestone by, whatever it is named. */
+const ThingId = z.string().min(1).max(500);
+
 export const SourceLabel = z.object({
+  externalId: ThingId,
   name: z.string().min(1).max(100),
   color: HexColor.optional(),
   description: z.string().max(500).optional(),
 });
 
 export const SourceMilestone = z.object({
+  externalId: ThingId,
   name: z.string().min(1).max(200),
   description: z.string().max(5000).optional(),
   dueDate: DateString.optional(),
@@ -80,10 +85,17 @@ export const SourceComment = z.object({
   updatedAt: Timestamp,
 });
 
-/** What changed over there since a cursor: each issue and comment as it is now. */
+/**
+ * What changed over there since a cursor: each issue and comment as it is now.
+ * Labels and milestones are told as all there are, when the connector can tell
+ * them whole: one here that stands for none of them is gone over there, and
+ * goes here too. Without the list, only those the issues name are written.
+ */
 export const SourceChanges = z.object({
   issues: z.array(SourceIssue),
   comments: z.array(SourceComment),
+  labels: z.array(SourceLabel).optional(),
+  milestones: z.array(SourceMilestone).optional(),
 });
 
 export type SourceStatus = z.infer<typeof SourceStatus>;

@@ -3,6 +3,8 @@ import { Id, PaginationParams, UrlString } from "../schema/common.js";
 import {
   ExternalComment,
   ExternalIssue,
+  ExternalKind,
+  ExternalRef,
   ExternalUser,
   MirrorSystem,
   ProjectMirror,
@@ -56,6 +58,16 @@ export const PutExternalUser = z.function()
 export const ListExternalUsers = z.function()
   .args(z.object({ actorId: Id, mirrorId: Id, pagination: PaginationParams }))
   .returns(z.promise(PaginatedResult(ExternalUser)));
+
+/** Say which label or milestone over there one here stands for. */
+export const PutExternalRef = z.function()
+  .args(z.object({ actorId: Id, mirrorId: Id, kind: ExternalKind, targetId: Id, externalId: z.string().min(1).max(500) }))
+  .returns(z.promise(ExternalRef));
+
+/** The mirrored labels or milestones of a mirror. */
+export const ListExternalRefs = z.function()
+  .args(z.object({ actorId: Id, mirrorId: Id, kind: ExternalKind, pagination: PaginationParams }))
+  .returns(z.promise(PaginatedResult(ExternalRef)));
 
 /** Record that a run of the sync ended, and how. */
 export const RecordSyncRun = z.function()

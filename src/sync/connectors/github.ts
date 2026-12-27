@@ -17,12 +17,15 @@ export interface GitHubIssue {
   closed_at: string | null;
   user: { login: string } | null;
   assignees: { login: string }[];
-  labels: { name: string; color: string; description: string | null }[];
-  milestone: { title: string; description: string | null; due_on: string | null; state: "open" | "closed" } | null;
+  labels: GitHubLabel[];
+  milestone: GitHubMilestone | null;
   parent_issue_url?: string | null;
   /** Present only when the "issue" is really a pull request. */
   pull_request?: unknown;
 }
+
+export interface GitHubLabel { id: number; name: string; color: string; description: string | null }
+export interface GitHubMilestone { number: number; title: string; description: string | null; due_on: string | null; state: "open" | "closed" }
 
 export interface GitHubComment {
   html_url: string;
@@ -37,7 +40,11 @@ export interface GitHubComment {
 export type ReadGitHub = <T>(path: string) => Promise<T[]>;
 
 const REPO = /^[\w.-]+\/[\w.-]+$/;
-const NOT_PLANNED = { name: "not planned", color: "#ededed", description: "Closed on GitHub as not planned" };
+/**
+ * GitHub closes an issue as not planned without a label; the copy carries one. Its
+ * id is no number, so it is no label of the repository, whatever they are named.
+ */
+const NOT_PLANNED = { externalId: "state:not_planned", name: "not planned", color: "#ededed", description: "Closed on GitHub as not planned" };
 /**
  * How far before the start of a run the next one reads from. This machine's clock
  * and GitHub's need not agree; reading a change twice is harmless, missing one is not.
@@ -54,16 +61,30 @@ const lower = (s: string): string => s.toLowerCase();
 const login = (u: { login: string } | null): string => u?.login ?? "ghost";
 const color = (c: string): string | undefined => (/^[0-9a-fA-F]{6}$/.test(c) ? `#${c.toLowerCase()}` : undefined);
 
-/** GitHub's issues and comments in the form the sync writes. Pull requests, and comments on them, are left out. */
-export function toChanges(issues: GitHubIssue[], comments: GitHubComment[]): { changes: SourceChangesInput; notes: Record<string, number> } {
+const label = (l: GitHubLabel) => {
+  const c = color(l.color);
+  return { externalId: String(l.id), name: l.name, ...(c ? { color: c } : {}), ...(l.description ? { description: l.description } : {}) };
+};
+const milestone = (m: GitHubMilestone) => ({
+  externalId: String(m.number), name: m.title, closed: m.state === "closed",
+  ...(m.description ? { description: m.description } : {}),
+  ...(m.due_on ? { dueDate: m.due_on.slice(0, 10) } : {}),
+});
+
+/**
+ * GitHub's issues and comments in the form the sync writes, with every label and
+ * milestone of the repository when they are given. Pull requests, and comments on
+ * them, are left out.
+ */
+export function toChanges(
+  issues: GitHubIssue[], comments: GitHubComment[], all?: { labels: GitHubLabel[]; milestones: GitHubMilestone[] },
+): { changes: SourceChangesInput; notes: Record<string, number> } {
   const pulls = new Set(issues.filter((i) => i.pull_request).map((i) => String(i.number)));
   return {
     changes: {
+      ...(all ? { labels: [...all.labels.map(label), NOT_PLANNED], milestones: all.milestones.map(milestone) } : {}),
       issues: issues.filter((i) => !i.pull_request).map((i) => {
-        const labels = i.labels.map((l) => {
-          const c = color(l.color);
-          return { name: l.name, ...(c ? { color: c } : {}), ...(l.description ? { description: l.description } : {}) };
-        });
+        const labels = i.labels.map(label);
         return {
           externalId: String(i.number),
           // The way GitHub itself names an issue from outside its repository.
@@ -78,13 +99,7 @@ export function toChanges(issues: GitHubIssue[], comments: GitHubComment[]): { c
           status: { closed: i.state === "closed" },
           ...(i.closed_at ? { closedAt: i.closed_at } : {}),
           labels: i.state_reason === "not_planned" ? [...labels, NOT_PLANNED] : labels,
-          ...(i.milestone ? {
-            milestone: {
-              name: i.milestone.title, closed: i.milestone.state === "closed",
-              ...(i.milestone.description ? { description: i.milestone.description } : {}),
-              ...(i.milestone.due_on ? { dueDate: i.milestone.due_on.slice(0, 10) } : {}),
-            },
-          } : {}),
+          ...(i.milestone ? { milestone: milestone(i.milestone) } : {}),
           // A parent in another repository is not in this mirror; its number would name the wrong issue here.
           ...(i.parent_issue_url && lower(repositoryOf(i.parent_issue_url)) === lower(i.repository_url) ? { parentExternalId: numberOf(i.parent_issue_url) } : {}),
         };
@@ -123,11 +138,14 @@ export function githubConnector(read: ReadGitHub = viaGh, now: () => Date = () =
       const repo = checked(source);
       const cursorNext = new Date(now().getTime() - OVERLAP_MS).toISOString();
       const since = cursor ? `&since=${encodeURIComponent(cursor)}` : "";
-      const [issues, comments] = await Promise.all([
+      // Labels and milestones are few and have no "since": they are read whole every time.
+      const [issues, comments, labels, milestones] = await Promise.all([
         read<GitHubIssue>(`repos/${repo}/issues?state=all&per_page=100&direction=asc${since}`),
         read<GitHubComment>(`repos/${repo}/issues/comments?per_page=100${since}`),
+        read<GitHubLabel>(`repos/${repo}/labels?per_page=100`),
+        read<GitHubMilestone>(`repos/${repo}/milestones?state=all&per_page=100`),
       ]);
-      return { ...toChanges(issues, comments), cursor: cursorNext };
+      return { ...toChanges(issues, comments, { labels, milestones }), cursor: cursorNext };
     },
   };
 }

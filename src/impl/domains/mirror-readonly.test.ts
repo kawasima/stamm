@@ -110,7 +110,7 @@ const NOT_REFUSED: Record<string, string> = {
   issueUserKey: "the user's own", revokeUserKey: "the user's own",
   markNotificationRead: "the reader's own", markAllNotificationsRead: "the reader's own",
   createProjectMirror: "the sync's own", putExternalIssue: "the sync's own", putExternalComment: "the sync's own",
-  putExternalUser: "the sync's own", recordSyncRun: "the sync's own",
+  putExternalUser: "the sync's own", putExternalRef: "the sync's own", recordSyncRun: "the sync's own",
 };
 const READS = /^(get|list)/;
 
