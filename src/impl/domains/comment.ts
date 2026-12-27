@@ -2,11 +2,11 @@ import { sql, type RawBuilder } from "kysely";
 import { Comment, CommentListItem } from "../../schema/index.js";
 import type { Behaviors } from "../../mcp/behaviors.js";
 import type { Ctx } from "../ctx.js";
-import { ForbiddenError, NotFoundError, ValidationError } from "../errors.js";
+import { NotFoundError, ValidationError } from "../errors.js";
 import { makeCodec } from "../db/codec.js";
 import { appendActivity } from "../timeline.js";
 import { notifyIssueEvent, notifyMentions, resolveMentionRecipients } from "../notifications.js";
-import { isGlobalAdmin } from "../permissions.js";
+import { assertOwnOrAdmin, isGlobalAdmin } from "../permissions.js";
 import { asMissing, assertCanReadIssue, assertCanWriteIssue, issueVisible } from "../issue-visibility.js";
 import { issueMatches } from "../issue-filter.js";
 import { contains, listPage, stored } from "../listing.js";
@@ -63,9 +63,7 @@ export function commentBehaviors(ctx: Ctx): Pick<Behaviors, CommentMethods> {
    */
   const assertCanModify = async (actorId: string, comment: Comment, perm: "comment.update" | "comment.delete"): Promise<void> => {
     await asMissing("Comment", comment.id, () => assertCanWriteIssue(ctx, comment.issueId, actorId, perm));
-    if (comment.authorId !== actorId && !(await isGlobalAdmin(ctx, actorId))) {
-      throw new ForbiddenError(`User ${actorId} may not change a comment written by ${comment.authorId}`);
-    }
+    await assertOwnOrAdmin(ctx, actorId, comment.authorId, "a comment");
   };
 
   return {

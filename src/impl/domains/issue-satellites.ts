@@ -18,7 +18,7 @@ import { makeCodec } from "../db/codec.js";
 import { appendActivity } from "../timeline.js";
 import { recordScheduleChange, recordEstimationChange } from "../issue-events.js";
 import { notifyIssueEvent } from "../notifications.js";
-import { assertAssignable, assertNotMirrored } from "../permissions.js";
+import { assertAssignable, assertWritable } from "../permissions.js";
 import { asMissing, assertCanReadIssue, assertCanWriteIssue, issueVisible } from "../issue-visibility.js";
 import { listPage } from "../listing.js";
 import { assertInProject, assertNoCycle } from "../references.js";
@@ -61,9 +61,9 @@ export function issueSatelliteBehaviors(ctx: Ctx): Pick<Behaviors, SatelliteMeth
   };
 
   /** A mirrored project takes no watchers: nothing there is announced. */
-  const assertIssueNotMirrored = async (issueId: string): Promise<void> => {
+  const assertIssueWritable = async (issueId: string): Promise<void> => {
     const row = await db.selectFrom("issues").select("project_id").where("id", "=", issueId).executeTakeFirst();
-    if (row) await assertNotMirrored(ctx, row.project_id);
+    if (row) await assertWritable(ctx, row.project_id);
   };
 
   return {
@@ -164,7 +164,7 @@ export function issueSatelliteBehaviors(ctx: Ctx): Pick<Behaviors, SatelliteMeth
       // You may only subscribe to an issue you can actually see — otherwise a
       // watch is both an unauthorized write and a foothold on its notifications.
       await assertCanReadIssue(ctx, issueId, actorId);
-      await assertIssueNotMirrored(issueId);
+      await assertIssueWritable(issueId);
       const existing = await db.selectFrom("issue_watchers").selectAll().where("issue_id", "=", issueId).where("user_id", "=", actorId).executeTakeFirst();
       if (existing) return watcherCodec.decode(existing);
       const w = IssueWatcher.parse({ id: ctx.genId(), issueId, userId: actorId });
@@ -173,6 +173,7 @@ export function issueSatelliteBehaviors(ctx: Ctx): Pick<Behaviors, SatelliteMeth
     },
 
     unwatchIssue: async ({ actorId, issueId }) => {
+      await assertWritable(ctx);
       await db.deleteFrom("issue_watchers").where("issue_id", "=", issueId).where("user_id", "=", actorId).execute();
     },
 

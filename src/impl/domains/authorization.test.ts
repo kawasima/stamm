@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { ForbiddenError } from "../errors.js";
+import { ForbiddenError, NotFoundError } from "../errors.js";
 import { createTestDb } from "../test-db.js";
 import { makeCtx } from "../ctx.js";
 import { configBehaviors } from "./config.js";
@@ -140,9 +140,10 @@ describe("authorization — notifications are private to their recipient", () =>
     await w.issues.createIssue({ actorId: w.admin.id, projectId: w.proj.id, issueTypeId: w.type.id, priorityId: w.priority.id, subject: "For victim", assigneeIds: [w.victim.id] });
     const list = await w.notifications.listNotifications({ actorId: w.victim.id, recipientId: w.victim.id, pagination: { limit: 20 } });
     expect(list.items.length).toBeGreaterThan(0);
-    await expect(
-      w.notifications.markNotificationRead({ actorId: w.mallory.id, notificationId: list.items[0].id }),
-    ).rejects.toBeInstanceOf(ForbiddenError);
+    // Someone else's notification is not there for them: the refusal names no recipient.
+    const err = await w.notifications.markNotificationRead({ actorId: w.mallory.id, notificationId: list.items[0].id }).then(() => undefined, (e: Error) => e);
+    expect(err).toBeInstanceOf(NotFoundError);
+    expect(err?.message).not.toContain(w.victim.id);
     await w.db.destroy();
   });
 

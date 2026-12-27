@@ -8,8 +8,8 @@ import * as B from "../../behavior/index.js";
 import { NotFoundError } from "../errors.js";
 import { assertInProject } from "../references.js";
 import { makeCodec } from "../db/codec.js";
-import { assertCanWrite, assertCanReadProject, isGlobalAdmin } from "../permissions.js";
-import { assertCanReadIssue, issueEventsVisible } from "../issue-visibility.js";
+import { assertAssignable, assertCanWrite, assertCanReadProject, assertOwnOrAdmin, isGlobalAdmin } from "../permissions.js";
+import { asMissing, assertCanReadIssue, issueEventsVisible } from "../issue-visibility.js";
 import { listPage } from "../listing.js";
 
 type TimeMethods = "createTimeEntry" | "getTimeEntry" | "updateTimeEntry" | "deleteTimeEntry" | "listTimeEntries" | "getTimeSummary";
@@ -43,6 +43,12 @@ export function timeEntryBehaviors(ctx: Ctx): Pick<Behaviors, TimeMethods> {
   return {
     createTimeEntry: async (args) => {
       await assertCanWrite(ctx, args.projectId, args.actorId, "time_entry.create");
+      // Time in someone else's name is theirs: an admin may log it, for a member only,
+      // since the entry tells whoever it names about the project.
+      if (args.userId !== args.actorId) {
+        await assertOwnOrAdmin(ctx, args.actorId, args.userId, "time");
+        await assertAssignable(ctx, args.projectId, [args.userId]);
+      }
       if (args.issueId) await assertCanReadIssue(ctx, args.issueId, args.actorId);
       await assertInProject(db, args.projectId, "issues", [args.issueId]);
       const entry = TimeEntry.parse({
@@ -59,7 +65,8 @@ export function timeEntryBehaviors(ctx: Ctx): Pick<Behaviors, TimeMethods> {
 
     updateTimeEntry: async (args) => {
       const current = await loadFor(args.timeEntryId, args.actorId);
-      await assertCanWrite(ctx, current.projectId, args.actorId, "time_entry.update");
+      await asMissing("TimeEntry", current.id, () => assertCanWrite(ctx, current.projectId, args.actorId, "time_entry.update"));
+      await assertOwnOrAdmin(ctx, args.actorId, current.userId, "time");
       const { next, touched } = patch(updatable(B.UpdateTimeEntry), current, args);
       const merged = TimeEntry.parse(next);
       if (touched.length) await db.updateTable("time_entries").set(codec.encodeFields(merged, touched) as never).where("id", "=", merged.id).execute();
@@ -68,7 +75,8 @@ export function timeEntryBehaviors(ctx: Ctx): Pick<Behaviors, TimeMethods> {
 
     deleteTimeEntry: async ({ actorId, timeEntryId }) => {
       const current = await loadFor(timeEntryId, actorId);
-      await assertCanWrite(ctx, current.projectId, actorId, "time_entry.delete");
+      await asMissing("TimeEntry", current.id, () => assertCanWrite(ctx, current.projectId, actorId, "time_entry.delete"));
+      await assertOwnOrAdmin(ctx, actorId, current.userId, "time");
       await db.deleteFrom("time_entries").where("id", "=", timeEntryId).execute();
     },
 

@@ -4,7 +4,7 @@ import type { Behaviors } from "../../mcp/behaviors.js";
 import type { Ctx } from "../ctx.js";
 import { NotFoundError } from "../errors.js";
 import { makeCodec } from "../db/codec.js";
-import { isGlobalAdmin } from "../permissions.js";
+import { assertOwnOrAdmin, isGlobalAdmin } from "../permissions.js";
 import { asMissing, assertCanReadIssue, assertCanWriteIssue } from "../issue-visibility.js";
 import { listPage } from "../listing.js";
 
@@ -52,6 +52,7 @@ export function attachmentBehaviors(ctx: Ctx): Pick<Behaviors, AttachmentMethods
     deleteAttachment: async ({ actorId, attachmentId }) => {
       const row = await load(attachmentId);
       await asMissing("Attachment", attachmentId, () => gate(row.target_id, actorId, "attachment.delete"));
+      await assertOwnOrAdmin(ctx, actorId, row.author_id, "an attachment");
       await db.deleteFrom("attachments").where("id", "=", attachmentId).execute();
     },
 

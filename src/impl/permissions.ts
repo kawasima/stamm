@@ -123,11 +123,15 @@ export async function hasPermission(ctx: Ctx, projectId: string, userId: string,
 const OWN_TO_THE_READER: ReadonlySet<Permission> = new Set(["view.manage"]);
 
 /**
- * Refuse a write to a mirrored project, for everyone but the sync. Call it after
- * the caller is known to be able to read the project: the refusal names it.
+ * Refuse a write this caller can make to nothing, or to nothing in `projectId`
+ * whatever their rights: a read-only key writes nothing, not even the reader's own
+ * state, and a mirrored project takes writes from the sync alone. Every write passes
+ * here, through assertCanWrite or directly. Call it after the caller is known to be
+ * able to read the project: the mirror refusal names it.
  */
-export async function assertNotMirrored(ctx: Ctx, projectId: string): Promise<void> {
-  if (ctx.sync) return;
+export async function assertWritable(ctx: Ctx, projectId?: string): Promise<void> {
+  if (ctx.scope?.readOnly) throw new ForbiddenError("This key only reads");
+  if (ctx.sync || projectId === undefined) return;
   const row = await ctx.db.selectFrom("project_mirrors as m").innerJoin("projects as p", "p.id", "m.project_id")
     .select(["p.identifier as identifier", "m.source_url as sourceUrl"]).where("m.project_id", "=", projectId).executeTakeFirst();
   if (row) throw new MirrorReadOnlyError(row.identifier, row.sourceUrl);
@@ -141,8 +145,29 @@ export async function assertNotMirrored(ctx: Ctx, projectId: string): Promise<vo
 export async function assertCanWrite(ctx: Ctx, projectId: string, userId: string, perm: Permission): Promise<void> {
   const permitted = await hasPermission(ctx, projectId, userId, perm);
   if (!permitted) await assertCanReadProject(ctx, projectId, userId);
-  if (!OWN_TO_THE_READER.has(perm)) await assertNotMirrored(ctx, projectId);
+  await assertWritable(ctx, OWN_TO_THE_READER.has(perm) ? undefined : projectId);
   if (!permitted) throw new ForbiddenError(`User ${userId} lacks permission '${perm}' in project ${projectId}`);
+}
+
+/**
+ * What someone made is theirs to change: anyone else needs to be a global admin.
+ * Call it once the write itself is allowed; `what` says what is being changed.
+ */
+export async function assertOwnOrAdmin(ctx: Ctx, actorId: string, ownerId: string, what: string): Promise<void> {
+  if (ownerId !== actorId && !(await isGlobalAdmin(ctx, actorId))) {
+    throw new ForbiddenError(`User ${actorId} may not change ${what} of ${ownerId}`);
+  }
+}
+
+/**
+ * Gate an administrator's write inside a project (its labels, categories, workflow):
+ * a project the caller cannot read is missing, one that is read-only to them says
+ * so, and only then is being a global admin asked for.
+ */
+export async function assertCanAdminister(ctx: Ctx, projectId: string, actorId: string): Promise<void> {
+  await assertCanReadProject(ctx, projectId, actorId);
+  await assertWritable(ctx, projectId);
+  await assertGlobalAdmin(ctx, actorId);
 }
 
 /** Gate a global (project-less) write such as config CRUD or project creation. */

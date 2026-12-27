@@ -5,7 +5,7 @@ import type { Ctx } from "../ctx.js";
 import { ForbiddenError, NotFoundError } from "../errors.js";
 import { makeCodec } from "../db/codec.js";
 import { listPage } from "../listing.js";
-import { isGlobalAdmin, scopeAllowsProject } from "../permissions.js";
+import { assertWritable, isGlobalAdmin, scopeAllowsProject } from "../permissions.js";
 
 type NotificationMethods = "listNotifications" | "getUnreadNotificationCount" | "markNotificationRead" | "markAllNotificationsRead";
 
@@ -58,10 +58,11 @@ export function notificationBehaviors(ctx: Ctx): Pick<Behaviors, NotificationMet
     },
 
     markNotificationRead: async ({ actorId, notificationId }) => {
+      await assertWritable(ctx);
       const exists = await db.selectFrom("notifications").select(["id", "recipient_id", "project_id"]).where("id", "=", notificationId).executeTakeFirst();
-      // A project-limited key does not see notifications of other projects at all.
-      if (!exists || !scopeAllowsProject(ctx, exists.project_id)) throw new NotFoundError("Notification", notificationId);
-      await assertOwnInbox(actorId, exists.recipient_id);
+      // Someone else's notification, or one of a project the key does not see, is not there for this caller.
+      const mine = exists && scopeAllowsProject(ctx, exists.project_id) && (exists.recipient_id === actorId || (await isGlobalAdmin(ctx, actorId)));
+      if (!mine) throw new NotFoundError("Notification", notificationId);
       const already = await db.selectFrom("notification_reads").selectAll().where("notification_id", "=", notificationId).executeTakeFirst();
       if (already) return readCodec.decode(already);
       const read = NotificationRead.parse({ id: ctx.genId(), notificationId, occurredAt: ctx.now() });
@@ -70,6 +71,7 @@ export function notificationBehaviors(ctx: Ctx): Pick<Behaviors, NotificationMet
     },
 
     markAllNotificationsRead: async ({ actorId, recipientId: target, projectId }) => {
+      await assertWritable(ctx);
       const recipientId = target ?? actorId;
       await assertOwnInbox(actorId, recipientId);
       let q = db

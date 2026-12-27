@@ -176,5 +176,18 @@ describe("every write", () => {
     expect(tried).toBeGreaterThan(30);
     expect([...new Set(through)].join("\n")).toBe("");
   }, 60_000);
-});
 
+  it("is refused to a read-only key, whoever holds it, and changes nothing", async () => {
+    const { args, image } = await prepared();
+    const through: string[] = [];
+    for (const name of WRITES) {
+      const f = faulty(image);
+      const before = dump(f.raw);
+      const err = await (createSqlBehaviors(f.db, { scope: { readOnly: true } })[name] as (a: unknown) => Promise<unknown>)(args[name]).then(() => undefined, (e: Error) => e);
+      if (!err) through.push(`${name}: went through`);
+      else if (err.name !== "ForbiddenError") through.push(`${name}: ${err.name} ${err.message}`);
+      if (dump(f.raw) !== before) through.push(`${name}: changed something`);
+    }
+    expect([...new Set(through)].join("\n")).toBe("");
+  }, 60_000);
+});

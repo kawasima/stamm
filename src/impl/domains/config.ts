@@ -18,7 +18,8 @@ import { makeCodec, type CodecOptions } from "../db/codec.js";
 import { objectOf } from "../../mcp/contract.js";
 import { patch } from "../patch.js";
 import { contains, listPage, text, type Dir, type SortKey } from "../listing.js";
-import { assertCanReadProject, assertGlobalAdmin, assertNotLastAdmin, assertNotMirrored, canReadProject, isGlobalAdmin, projectUser } from "../permissions.js";
+import { assertCanAdminister, assertCanReadProject, assertGlobalAdmin, assertNotLastAdmin, canReadProject, isGlobalAdmin, projectUser } from "../permissions.js";
+import { asMissing } from "../issue-visibility.js";
 
 interface Paginated<T> {
   items: T[];
@@ -82,10 +83,17 @@ function makeCrud<S extends z.ZodTypeAny>(ctx: Ctx, def: CrudDef<S>) {
   const fields = Object.keys(objectOf(def.schema)?.shape ?? {}).filter((f) => f !== "id");
   const db = ctx.db as unknown as Kysely<Record<string, Record<string, unknown>>>;
   const guardWrite = def.writeGuard ?? ((c, a) => assertGlobalAdmin(c, a.actorId as string));
+  /** A write to a row of `projectId`, or to workspace vocabulary when the resource has no project. */
+  const gate = (args: Record<string, unknown>, projectId: unknown): Promise<void> =>
+    def.projectScoped ? assertCanAdminister(ctx, projectId as string, args.actorId as string) : guardWrite(ctx, args);
+  const rowOf = async (id: string) => {
+    const row = await db.selectFrom(def.table).selectAll().where("id", "=", id).executeTakeFirst();
+    if (!row) throw new NotFoundError(def.entityName, id);
+    return row;
+  };
 
   const create = async (args: Record<string, unknown>): Promise<R> => {
-    await guardWrite(ctx, args);
-    if (def.projectScoped) await assertNotMirrored(ctx, args.projectId as string);
+    await gate(args, args.projectId);
     const { actorId: _actor, ...fields } = args;
     const entity = def.schema.parse({ id: ctx.genId(), ...fields }) as R;
     await db.insertInto(def.table).values(codec.encode(entity)).execute();
@@ -114,11 +122,10 @@ function makeCrud<S extends z.ZodTypeAny>(ctx: Ctx, def: CrudDef<S>) {
   };
 
   const update = async (args: Record<string, unknown>): Promise<R> => {
-    await guardWrite(ctx, args);
+    if (!def.projectScoped) await guardWrite(ctx, args);
     const id = args[def.idArg] as string;
-    const row = await db.selectFrom(def.table).selectAll().where("id", "=", id).executeTakeFirst();
-    if (!row) throw new NotFoundError(def.entityName, id);
-    if (def.projectScoped) await assertNotMirrored(ctx, row.project_id as string);
+    const row = await rowOf(id);
+    if (def.projectScoped) await asMissing(def.entityName, id, () => gate(args, row.project_id));
     const { next, touched } = patch(fields, codec.decode(row) as object, args);
     await def.guardChange?.(id, Object.fromEntries(touched.map((f) => [f, next[f]])));
     const merged = def.schema.parse(next) as R;
@@ -127,12 +134,9 @@ function makeCrud<S extends z.ZodTypeAny>(ctx: Ctx, def: CrudDef<S>) {
   };
 
   const remove = async (args: Record<string, unknown>): Promise<void> => {
-    await guardWrite(ctx, args);
+    if (!def.projectScoped) await guardWrite(ctx, args);
     const id = args[def.idArg] as string;
-    if (def.projectScoped) {
-      const row = await db.selectFrom(def.table).select("project_id").where("id", "=", id).executeTakeFirst();
-      if (row) await assertNotMirrored(ctx, row.project_id as string);
-    }
+    if (def.projectScoped) await asMissing(def.entityName, id, async () => gate(args, (await rowOf(id)).project_id));
     await def.guardChange?.(id, undefined);
     const res = await db.deleteFrom(def.table).where("id", "=", id).executeTakeFirst();
     if (Number(res.numDeletedRows ?? 0) === 0) throw new NotFoundError(def.entityName, id);
