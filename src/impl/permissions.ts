@@ -135,15 +135,14 @@ export async function assertNotMirrored(ctx: Ctx, projectId: string): Promise<vo
 
 /**
  * Gate a project-scoped write. Global admins bypass the role check; otherwise a role
- * must grant `perm`. A mirrored project then refuses everyone but the sync.
+ * must grant `perm`. A project the user cannot read is missing; one that is a mirror
+ * says so before any lack of permission, since no permission would let them write it.
  */
 export async function assertCanWrite(ctx: Ctx, projectId: string, userId: string, perm: Permission): Promise<void> {
-  if (!(await hasPermission(ctx, projectId, userId, perm))) {
-    // A project the user can't read is missing, whatever they try to do in it.
-    await assertCanReadProject(ctx, projectId, userId);
-    throw new ForbiddenError(`User ${userId} lacks permission '${perm}' in project ${projectId}`);
-  }
+  const permitted = await hasPermission(ctx, projectId, userId, perm);
+  if (!permitted) await assertCanReadProject(ctx, projectId, userId);
   if (!OWN_TO_THE_READER.has(perm)) await assertNotMirrored(ctx, projectId);
+  if (!permitted) throw new ForbiddenError(`User ${userId} lacks permission '${perm}' in project ${projectId}`);
 }
 
 /** Gate a global (project-less) write such as config CRUD or project creation. */

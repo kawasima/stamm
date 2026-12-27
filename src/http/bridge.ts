@@ -1,3 +1,4 @@
+import { readFileSync, statSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { importJWK, SignJWT } from "jose";
 
@@ -9,10 +10,30 @@ export interface BridgeKey {
   privateKey: Record<string, unknown>;
 }
 
+/** Read a key file, as stamm-key writes it. */
+export function readKeyFile(path: string): BridgeKey {
+  const raw = JSON.parse(readFileSync(path, "utf8")) as Partial<BridgeKey>;
+  if (!raw.userId || !raw.keyId || !raw.privateKey) throw new Error(`${path} must contain userId, keyId and privateKey`);
+  return { userId: raw.userId, keyId: raw.keyId, privateKey: raw.privateKey };
+}
+
+/** The key in `path`, read again whenever the file changes, so a key put in its place is used from the next request. */
+export function keyFromFile(path: string): () => BridgeKey {
+  let held: { version: string; key: BridgeKey } | undefined;
+  return () => {
+    // A file put in its place by rename is a new inode; one written over keeps it but changes its time.
+    const { ino, mtimeMs } = statSync(path);
+    const version = `${ino}:${mtimeMs}`;
+    if (held?.version !== version) held = { version, key: readKeyFile(path) };
+    return held.key;
+  };
+}
+
 export interface BridgeOptions {
   /** Full URL of the stamm MCP endpoint, e.g. http://host:3000/mcp */
   upstream: string;
-  key: BridgeKey;
+  /** The key to sign with, asked for on every request. */
+  key: () => BridgeKey;
   issuer?: string;
   audience?: string;
   /** Lifetime of each signed token in seconds (default 60). */
@@ -43,17 +64,19 @@ export function createBridge(opts: BridgeOptions): Server {
   const doFetch = opts.fetch ?? fetch;
   const ttl = opts.tokenTtlSec ?? 60;
   const maxBody = opts.maxBodyBytes ?? 1024 * 1024;
-  const keyPromise = importJWK(opts.key.privateKey as never, "EdDSA");
+  let imported: { keyId: string; key: ReturnType<typeof importJWK> } | undefined;
 
   const sign = async (): Promise<string> => {
+    const key = opts.key();
+    if (imported?.keyId !== key.keyId) imported = { keyId: key.keyId, key: importJWK(key.privateKey as never, "EdDSA") };
     let jwt = new SignJWT({})
-      .setProtectedHeader({ alg: "EdDSA", kid: opts.key.keyId })
-      .setSubject(opts.key.userId)
+      .setProtectedHeader({ alg: "EdDSA", kid: key.keyId })
+      .setSubject(key.userId)
       .setIssuedAt()
       .setExpirationTime(`${ttl}s`);
     if (opts.issuer) jwt = jwt.setIssuer(opts.issuer);
     if (opts.audience) jwt = jwt.setAudience(opts.audience);
-    return jwt.sign(await keyPromise);
+    return jwt.sign(await imported.key);
   };
 
   const fail = (res: ServerResponse, status: number, message: string): void => {

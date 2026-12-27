@@ -1,6 +1,5 @@
 #!/usr/bin/env node
-import { readFileSync } from "node:fs";
-import { createBridge, type BridgeKey } from "../http/bridge.js";
+import { createBridge, keyFromFile } from "../http/bridge.js";
 
 /**
  * Local signing bridge for MCP clients that cannot mint short-lived JWTs (for
@@ -9,7 +8,8 @@ import { createBridge, type BridgeKey } from "../http/bridge.js";
  *
  * Env:
  *   STAMM_URL       remote endpoint, e.g. http://host:3000/mcp   (required)
- *   STAMM_KEY_FILE  JSON from user_key_issue: {userId, keyId, privateKey}  (required)
+ *   STAMM_KEY_FILE  key file written by stamm-key (required). Read again when it
+ *                   changes, so a key put in its place is used without a restart.
  *   STAMM_BRIDGE_PORT  listen port (default 8787)
  *   STAMM_BRIDGE_HOST  listen address (default 127.0.0.1)
  *   STAMM_BRIDGE_ALLOW comma-separated source IPs allowed to call the bridge.
@@ -29,9 +29,12 @@ function main(): void {
     console.error("[stamm-bridge] set STAMM_URL and STAMM_KEY_FILE");
     process.exit(1);
   }
-  const raw = JSON.parse(readFileSync(keyFile, "utf8")) as Partial<BridgeKey>;
-  if (!raw.userId || !raw.keyId || !raw.privateKey) {
-    console.error("[stamm-bridge] STAMM_KEY_FILE must contain userId, keyId and privateKey");
+  const key = keyFromFile(keyFile);
+  let first;
+  try {
+    first = key();
+  } catch (err) {
+    console.error("[stamm-bridge]", (err as Error).message);
     process.exit(1);
   }
   const host = process.env.STAMM_BRIDGE_HOST ?? "127.0.0.1";
@@ -44,13 +47,13 @@ function main(): void {
   const server = createBridge({
     allowFrom: allowFrom.length > 0 ? allowFrom : undefined,
     upstream: url,
-    key: { userId: raw.userId, keyId: raw.keyId, privateKey: raw.privateKey },
+    key,
     issuer: process.env.STAMM_JWT_ISS,
     audience: process.env.STAMM_JWT_AUD,
   });
   const port = Number(process.env.STAMM_BRIDGE_PORT ?? 8787);
   server.listen(port, host, () => {
-    console.error(`[stamm-bridge] http://${host}:${port}/mcp -> ${url} as ${raw.userId} (key ${raw.keyId})`);
+    console.error(`[stamm-bridge] http://${host}:${port}/mcp -> ${url} as ${first.userId} (key ${first.keyId}, from ${keyFile})`);
   });
 }
 

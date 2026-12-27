@@ -4,6 +4,7 @@ import type { ToolAnnotations } from "@modelcontextprotocol/sdk/types.js";
 import type { Behaviors } from "./behaviors.js";
 import { contractArgs, contractReturn, declaredResult, type AnyContract } from "./contract.js";
 import { injectActor, stripActor } from "./identity.js";
+import type { Reach } from "./scope.js";
 
 /**
  * A tool that maps 1:1 onto a single behavior contract: its input schema is the
@@ -15,6 +16,7 @@ export interface SimpleTool {
   description: string;
   contract: AnyContract;
   behavior: keyof Behaviors;
+  reach: Reach;
   annotations?: ToolAnnotations;
 }
 

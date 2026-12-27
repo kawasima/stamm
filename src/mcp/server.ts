@@ -24,11 +24,10 @@ export interface StammServerOptions {
 export function createStammServer(behaviors: Behaviors, opts: StammServerOptions = {}): McpServer {
   const server = new McpServer({ name: "stamm", version: "0.1.0" }, opts.instructions ? { instructions: opts.instructions } : undefined);
 
-  const allow = (name: string, readOnly: boolean) => toolAllowed(opts.scope, name, readOnly);
   for (const def of SIMPLE_TOOLS) {
-    if (allow(def.name, def.annotations?.readOnlyHint === true)) registerSimpleTool(server, behaviors, def, opts.actorId);
+    if (toolAllowed(opts.scope, { readOnly: def.annotations?.readOnlyHint === true, reach: def.reach })) registerSimpleTool(server, behaviors, def, opts.actorId);
   }
-  if (allow("issue_update", false)) registerIssueUpdateTool(server, behaviors, opts.actorId);
+  if (toolAllowed(opts.scope, { readOnly: false, reach: "project" })) registerIssueUpdateTool(server, behaviors, opts.actorId);
   registerAdminTools(server, behaviors, opts.actorId, opts.scope);
 
   return server;

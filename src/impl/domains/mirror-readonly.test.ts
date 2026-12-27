@@ -131,10 +131,13 @@ describe("a mirrored project", () => {
     await m.db.destroy();
   });
 
-  it("refuses a member who holds every permission", async () => {
+  it("tells a member who holds every permission, and a reader who holds none, that it is a copy", async () => {
     const m = await mirrored();
-    for (const [name, write] of Object.entries(writes(m, m.b, m.insider.id))) {
-      await expect(write(), name).rejects.toBeInstanceOf(MirrorReadOnlyError);
+    for (const who of [m.insider.id, m.outsider.id]) {
+      for (const [name, write] of Object.entries(writes(m, m.b, who))) {
+        if (name === "moveIssue in" && who === m.outsider.id) continue; // the issue it would bring in is one they cannot see
+        await expect(write(), `${name} by ${who}`).rejects.toBeInstanceOf(MirrorReadOnlyError);
+      }
     }
     await m.db.destroy();
   });

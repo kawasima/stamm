@@ -54,7 +54,8 @@ describe("making a project a mirror", () => {
     const exposed = new Set(SIMPLE_TOOLS.map((t) => t.behavior));
     for (const name of ["createProjectMirror", "putExternalIssue", "putExternalComment", "putExternalUser", "recordSyncRun"]) expect(exposed, name).not.toContain(name);
     expect(SIMPLE_TOOLS.find((t) => t.name === "sync_run_list")?.annotations?.readOnlyHint).toBe(true);
-    expect(toolAllowed({ projectIds: ["p"], readOnly: true }, "sync_run_list", true)).toBe(true);
+    const runs = SIMPLE_TOOLS.find((t) => t.name === "sync_run_list")!;
+    expect(toolAllowed({ projectIds: ["p"], readOnly: true }, { readOnly: true, reach: runs.reach })).toBe(true);
   });
 });
 

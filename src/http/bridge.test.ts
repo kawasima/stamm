@@ -7,7 +7,11 @@ import { createSqlBehaviors, makeCtx } from "../impl/index.js";
 import { createTestDb } from "../impl/test-db.js";
 import { ensureBootstrapped, issueSeedKeys } from "../impl/bootstrap.js";
 import { createHttpServer } from "./server.js";
-import { createBridge } from "./bridge.js";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { createBridge, keyFromFile } from "./bridge.js";
+import { issueKeyFile } from "../bin/key-file.js";
 
 const servers: Server[] = [];
 const clients: Client[] = [];
@@ -46,7 +50,7 @@ async function viaBridge(url: string): Promise<Client> {
 describe("createBridge", () => {
   it("lets a client with no credentials use stamm as the key's user", async () => {
     const { upstream, keys, seed } = await setup();
-    const port = await listen(createBridge({ upstream, key: keys.adminKey as never }));
+    const port = await listen(createBridge({ upstream, key: () => keys.adminKey as never }));
     const client = await viaBridge(`http://127.0.0.1:${port}/mcp`);
     const r = await client.callTool({ name: "user_key_list", arguments: { userId: seed.adminId } });
     expect(r.isError).toBeFalsy();
@@ -55,7 +59,7 @@ describe("createBridge", () => {
   it("carries the key's scope through (a read-only key gets no write tools)", async () => {
     const { upstream, behaviors, seed } = await setup();
     const key = await behaviors.issueUserKey({ actorId: seed.adminId, userId: seed.memberId, scope: { readOnly: true } });
-    const port = await listen(createBridge({ upstream, key: key as never }));
+    const port = await listen(createBridge({ upstream, key: () => key as never }));
     const client = await viaBridge(`http://127.0.0.1:${port}/mcp`);
     const names = (await client.listTools()).tools.map((t) => t.name);
     expect(names).toContain("issue_get");
@@ -68,7 +72,7 @@ describe("createBridge", () => {
     const port = await listen(
       createBridge({
         upstream,
-        key: keys.adminKey as never,
+        key: () => keys.adminKey as never,
         fetch: (async (u: never, init: RequestInit) => {
           seen.push((init.headers as Record<string, string>).authorization);
           return fetch(u, init);
@@ -87,7 +91,7 @@ describe("createBridge", () => {
 
   it("returns 502 when stamm is unreachable and never forwards without a signature", async () => {
     const { keys } = await setup();
-    const port = await listen(createBridge({ upstream: "http://127.0.0.1:1/mcp", key: keys.adminKey as never }));
+    const port = await listen(createBridge({ upstream: "http://127.0.0.1:1/mcp", key: () => keys.adminKey as never }));
     const res = await fetch(`http://127.0.0.1:${port}/mcp`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
     expect(res.status).toBe(502);
   });
@@ -95,7 +99,7 @@ describe("createBridge", () => {
   it("surfaces upstream rejection of a revoked key as 401", async () => {
     const { upstream, behaviors, seed, keys } = await setup();
     await behaviors.revokeUserKey({ actorId: seed.adminId, userId: seed.adminId, keyId: keys.adminKey.keyId });
-    const port = await listen(createBridge({ upstream, key: keys.adminKey as never }));
+    const port = await listen(createBridge({ upstream, key: () => keys.adminKey as never }));
     const res = await fetch(`http://127.0.0.1:${port}/mcp`, { method: "POST", headers: { "content-type": "application/json", accept: "application/json, text/event-stream" }, body: "{}" });
     expect(res.status).toBe(401);
   });
@@ -103,7 +107,7 @@ describe("createBridge", () => {
   it("passes on when to come back after a limit", async () => {
     const { db, behaviors, keys } = await setup();
     const limited = await listen(createHttpServer({ behaviors, ctx: makeCtx(db), rateLimit: { callsPerMinute: 1 } }));
-    const port = await listen(createBridge({ upstream: `http://127.0.0.1:${limited}/mcp`, key: keys.adminKey as never }));
+    const port = await listen(createBridge({ upstream: `http://127.0.0.1:${limited}/mcp`, key: () => keys.adminKey as never }));
     const post = () => fetch(`http://127.0.0.1:${port}/mcp`, {
       method: "POST", headers: { "Content-Type": "application/json", Accept: "application/json, text/event-stream" },
       body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list", params: {} }),
@@ -116,12 +120,35 @@ describe("createBridge", () => {
 
   it("refuses callers outside the allowlist and serves those inside it", async () => {
     const { upstream, keys } = await setup();
-    const denied = await listen(createBridge({ upstream, key: keys.adminKey as never, allowFrom: ["100.66.44.121"] }));
+    const denied = await listen(createBridge({ upstream, key: () => keys.adminKey as never, allowFrom: ["100.66.44.121"] }));
     const res = await fetch(`http://127.0.0.1:${denied}/mcp`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
     expect(res.status).toBe(403);
 
-    const allowed = await listen(createBridge({ upstream, key: keys.adminKey as never, allowFrom: ["127.0.0.1"] }));
+    const allowed = await listen(createBridge({ upstream, key: () => keys.adminKey as never, allowFrom: ["127.0.0.1"] }));
     const client = await viaBridge(`http://127.0.0.1:${allowed}/mcp`);
     expect((await client.listTools()).tools.length).toBeGreaterThan(0);
+  });
+
+  it("signs with the key put in its file's place, from the next request", async () => {
+    const { upstream, behaviors, seed } = await setup();
+    const dir = mkdtempSync(join(tmpdir(), "stamm-bridge-"));
+    try {
+      const path = join(dir, "key.json");
+      const issue = (readOnly: boolean) => issueKeyFile(behaviors, { actorId: seed.adminId, userId: seed.memberId, scope: { readOnly }, path });
+      await issue(false);
+      const port = await listen(createBridge({ upstream, key: keyFromFile(path) }));
+      const post = () => fetch(`http://127.0.0.1:${port}/mcp`, {
+        method: "POST", headers: { "Content-Type": "application/json", Accept: "application/json, text/event-stream" },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list", params: {} }),
+      });
+      expect((await post()).status).toBe(200);
+      const { revoked } = await issue(true);
+      expect(revoked).toBeDefined();
+      const res = await post();
+      expect(res.status).toBe(200);
+      expect(await res.text()).not.toContain('"issue_create"');
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

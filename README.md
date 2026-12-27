@@ -251,14 +251,23 @@ stdio against the same database (`STAMM_DB=<db> STAMM_ACTOR=<adminId> npm run mc
 then call `user_key_issue`); the bootstrap log prints this command with the
 admin id and database path filled in. To mint keys for more users, an admin calls the
 `user_key_issue` tool (over either transport); the private key is returned
-exactly once.
+exactly once. On the machine that holds the database, `stamm-key` does the same
+without the private key passing through anyone's screen or an agent's context:
+
+```sh
+# a key for muse that sees only two projects, in a 0600 file. Run it again to
+# replace the key: the new one takes the file's place and the old one is revoked.
+STAMM_DB=stamm.db node dist/bin/stamm-key.js issue --as admin --user muse --project stamm --project souther --file ./muse-key.json
+# revoke the key in the file and remove the file
+STAMM_DB=stamm.db node dist/bin/stamm-key.js revoke --as admin --file ./muse-key.json
+```
 
 A key can be issued with a `scope` to hand to an autonomous agent: `{ "readOnly": true }`
 limits it to read tools, and `{ "projectIds": ["<id>", ...] }` confines it to those
 projects. A scope only narrows the user's own rights. A read-only key can never write,
 even for an admin user; a project-limited key never acts as a global admin, sees nothing
-outside its projects, and may use only the audited tools listed in
-`src/mcp/scope.ts` (the others are not even listed). With `admin_list` / `admin_get` such a
+outside its projects, and may use only the tools whose `reach` is `project` in
+`src/mcp/catalog.ts` (the others are not even listed). With `admin_list` / `admin_get` such a
 key reads the shared vocabulary (statuses, priorities, issue types), its projects' labels,
 categories and custom fields, and the users who are members of its projects. The stdio
 transport takes the same scope from `STAMM_SCOPE` and is unscoped without it.
@@ -306,9 +315,12 @@ something to sign for it. `stamm-bridge` holds the key, signs a fresh token for
 every request and forwards it to stamm-http:
 
 ```sh
-# save the JSON that user_key_issue returned (userId, keyId, privateKey) to a 0600 file
+# a key file written by stamm-key
 STAMM_URL=http://127.0.0.1:3000/mcp STAMM_KEY_FILE=./agent-key.json node dist/bin/stamm-bridge.js
 ```
+
+The bridge reads the key file again when it changes, so a key replaced with
+`stamm-key issue` is used from the next request without a restart.
 
 The client then connects to `http://127.0.0.1:8787/mcp` with no headers
 (`STAMM_BRIDGE_PORT` changes the port).

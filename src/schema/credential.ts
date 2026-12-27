@@ -19,8 +19,8 @@ export const Jwk = z.record(z.unknown());
  * - `readOnly`: the key can call read tools only. It also cannot act as a global
  *   admin for any write.
  * - `projectIds`: the key sees and touches only these projects. A project-limited
- *   key is never treated as a global admin, and may use only the tools listed in
- *   `PROJECT_SCOPED_TOOLS` (src/mcp/scope.ts).
+ *   key is never treated as a global admin, and may use only the tools whose
+ *   `reach` is `project` (src/mcp/scope.ts).
  */
 export const KeyScope = z.object({
   readOnly: z.boolean().optional(),
