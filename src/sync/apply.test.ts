@@ -332,6 +332,14 @@ describe("labels and milestones", () => {
 });
 
 describe("what people may do here", () => {
+  it("does not hold the sync back with a custom field required of everyone writing an issue", async () => {
+    const w = await world();
+    await w.b.createCustomFieldDefinition({ actorId: w.A, name: "Customer", fieldType: "string", constraints: {}, isRequired: true, scope: {} });
+    expect((await w.run([issue(1)])).report).toMatchObject({ created: 1 });
+    expect((await w.run([issue(1, { title: "Renamed", updatedAt: day(3) })])).report).toMatchObject({ updated: 1 });
+    await w.db.destroy();
+  });
+
   it("does not hold the sync back: a status made since, a role that lost its permissions, an author who left", async () => {
     const w = await world();
     const TODO = { name: "To Do", closed: false };

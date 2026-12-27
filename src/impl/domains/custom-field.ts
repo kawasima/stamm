@@ -178,6 +178,9 @@ export async function validateCustomFields(
     }
     await validateValue(ctx, def, v.value, args.projectId);
   }
+  // What is required asks the person writing an issue for it. The sync writes what another
+  // tracker holds, which knows nothing of the field: requiring it would stop every run.
+  if (ctx.sync) return;
   for (const d of scoped) {
     if (d.isRequired && !seen.has(d.id)) throw new ValidationError(`Custom field "${d.name}" is required`);
   }
