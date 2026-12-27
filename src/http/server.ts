@@ -45,6 +45,8 @@ export interface HttpServerOptions {
   eventsPollMs?: number;
   /** How long a stream may stay silent before a comment keeps it open, in milliseconds (default 15000). */
   eventsKeepAliveMs?: number;
+  /** Streams of changes one key may hold open at once (default 5); each reads the database once a poll. */
+  eventsPerKey?: number;
 }
 
 const DEFAULT_MAX_BODY_BYTES = 1024 * 1024;
@@ -150,6 +152,9 @@ export function createHttpServer(opts: HttpServerOptions): Server {
   const path = opts.path ?? "/mcp";
   const eventsPath = opts.eventsPath ?? "/events";
   const events = { pollMs: opts.eventsPollMs ?? 1000, keepAliveMs: opts.eventsKeepAliveMs ?? 15_000 };
+  const eventsPerKey = opts.eventsPerKey ?? 5;
+  /** Open streams, by key. */
+  const streams = new Map<string, number>();
   const maxBodyBytes = opts.maxBodyBytes ?? DEFAULT_MAX_BODY_BYTES;
   const now = opts.now ?? Date.now;
   const limits = opts.rateLimit === false ? undefined : {
@@ -179,8 +184,17 @@ export function createHttpServer(opts: HttpServerOptions): Server {
 
         if (url.pathname === eventsPath) {
           if (req.method !== "GET") return sendJson(res, 405, { error: "GET only" });
-          const served = restricted ? opts.scopedBehaviors!(scope) : opts.behaviors;
-          return await serveEvents(req, res, url, served, actorId, expiresAt, { now, ...events });
+          const open = streams.get(keyId) ?? 0;
+          if (open >= eventsPerKey) return sendJson(res, 429, { error: `a key may hold ${eventsPerKey} streams open at once` }, { "Retry-After": "5" });
+          streams.set(keyId, open + 1);
+          try {
+            const served = restricted ? opts.scopedBehaviors!(scope) : opts.behaviors;
+            return await serveEvents(req, res, url, served, actorId, expiresAt, { now, ...events });
+          } finally {
+            const left = (streams.get(keyId) ?? 1) - 1;
+            if (left > 0) streams.set(keyId, left);
+            else streams.delete(keyId);
+          }
         }
 
         const parsedBody = req.method === "POST" ? await readJson(req, maxBodyBytes) : undefined;

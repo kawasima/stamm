@@ -75,7 +75,7 @@ What the tools cover today (one MCP tool per operation unless noted):
 - **Following changes** — `activity_follow` gives what was recorded after a cursor,
   oldest first, with the cursor to resume from; stamm-http serves the same as
   server-sent events on `/events` (`Last-Event-ID` or `?after=` to resume; the
-  stream ends with the token, so reconnect). Both show only what the key may read,
+  stream ends with the token, so reconnect; a key may hold five streams open). Both show only what the key may read,
   in the order things were recorded, which takes in what the sync writes with past
   dates ([ADR-0013](docs/adr/0013-changes-are-followed-in-the-order-recorded.md)).
 - **Configuration** (admin, via `admin_*`) — statuses, priorities, labels, issue

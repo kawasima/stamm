@@ -276,6 +276,26 @@ describe("the stream of changes", () => {
     expect(events.map((e) => e.event)).toEqual(["ready", "expired"]);
   });
 
+  it("lets one key hold only so many streams open at once", async () => {
+    const { port, seed, keys } = await start({ scoped: true, server: { ...quick, eventsPerKey: 1 } });
+    const token = await tokenFor(seed.adminId, keys.adminKey);
+    const ac = new AbortController();
+    const first = await fetch(`http://127.0.0.1:${port}/events`, { headers: { Authorization: `Bearer ${token}` }, signal: ac.signal });
+    expect(first.status).toBe(200);
+    const second = await fetch(`http://127.0.0.1:${port}/events`, { headers: { Authorization: `Bearer ${token}` } });
+    expect(second.status).toBe(429);
+    // Another key is not held back by it.
+    expect((await readEvents(port, await tokenFor(seed.memberId, keys.memberKey), (e) => e.length > 0)).res.status).toBe(200);
+    ac.abort();
+    // Closing one frees its place, as soon as the server sees it closed.
+    let status = 0;
+    for (let tries = 0; tries < 50 && status !== 200; tries++) {
+      status = (await readEvents(port, token, (e) => e.length > 0)).res.status;
+      if (status !== 200) await new Promise((r) => setTimeout(r, 10));
+    }
+    expect(status).toBe(200);
+  });
+
   it("refuses a token it cannot verify, and a cursor that is no number", async () => {
     const { port, seed, keys } = await start({ scoped: true, server: quick });
     expect((await fetch(`http://127.0.0.1:${port}/events`, { headers: { Authorization: "Bearer nope" } })).status).toBe(401);

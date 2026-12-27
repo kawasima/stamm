@@ -17,7 +17,12 @@ import { recordScheduleChange } from "./issue-events.js";
 
 const scheduleCodec = makeCodec(IssueSchedule);
 const DAY = 86_400_000;
-const addDays = (date: string, n: number): string => new Date(Date.parse(`${date}T00:00:00Z`) + n * DAY).toISOString().slice(0, 10);
+const LAST_DAY = Date.parse("9999-12-31T00:00:00Z");
+/** `n` days after `date`, or undefined past the last day a date can be. */
+const addDays = (date: string, n: number): string | undefined => {
+  const t = Date.parse(`${date}T00:00:00Z`) + n * DAY;
+  return Number.isFinite(t) && t >= 0 && t <= LAST_DAY ? new Date(t).toISOString().slice(0, 10) : undefined;
+};
 const daysBetween = (from: string, to: string): number => Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / DAY);
 
 /** Whether a relation of this type puts one issue after another. */
@@ -67,12 +72,15 @@ export async function pushFollowers(ctx: Ctx, exec: Kysely<Database>, issueId: s
     if (!issue) continue;
     if (!ctx.sync && (await exec.selectFrom("project_mirrors").select("id").where("project_id", "=", issue.project_id).executeTakeFirst())) continue;
     const soonest = addDays(end, next.delay + 1);
+    if (!soonest) continue;
     const had = await exec.selectFrom("issue_schedules").select(["start_date", "due_date"]).where("issue_id", "=", next.id).executeTakeFirst();
     const start = had?.start_date ?? undefined;
     const due = had?.due_date ?? undefined;
     if (start !== undefined && start >= soonest) continue;
     // It keeps how long it takes; with no start, a due date that comes too soon moves up to the start.
     const dueDate = due === undefined ? undefined : start !== undefined ? addDays(due, daysBetween(start, soonest)) : due < soonest ? soonest : due;
+    // Moved past the last day a date can be, it stays where it is.
+    if (due !== undefined && dueDate === undefined) continue;
     const value = IssueSchedule.parse({ id: ctx.genId(), issueId: next.id, startDate: soonest, ...(dueDate ? { dueDate } : {}) });
     await exec.deleteFrom("issue_schedules").where("issue_id", "=", next.id).execute();
     await exec.insertInto("issue_schedules").values(scheduleCodec.encode(value) as never).execute();

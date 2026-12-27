@@ -14,7 +14,7 @@ export const CreateIssueRelation = z.function()
     issueId: Id,
     relatedIssueId: Id,
     relationType: IssueRelationType,
-    delay: z.number().int().optional(),
+    delay: IssueRelation.shape.delay,
   }))
   .returns(z.promise(IssueRelation));
 

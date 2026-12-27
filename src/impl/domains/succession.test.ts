@@ -98,4 +98,19 @@ describe("an issue that follows another", () => {
     expect(await dates(copied.id)).toEqual(["2026-03-01", null]);
     await w.db.destroy();
   });
+
+  it("cannot be made to stop anyone setting the dates of the issue it follows", async () => {
+    const w = await world();
+    const { make, dates, plan } = await line(w);
+    const [a, b, c] = [await make("a"), await make("b"), await make("c")];
+    // A delay no plan has is refused outright.
+    await expect(w.b.createIssueRelation({ actorId: w.A, issueId: a.id, relatedIssueId: b.id, relationType: "precedes", delay: 1_000_000_000 })).rejects.toThrow();
+    // A date pushed past what a date can be leaves the follower where it is, and the first issue still moves.
+    await w.b.createIssueRelation({ actorId: w.A, issueId: a.id, relatedIssueId: c.id, relationType: "precedes", delay: 3650 });
+    await plan(a.id, undefined, "9995-01-01");
+    expect(await dates(a.id)).toEqual([null, "9995-01-01"]);
+    expect(await dates(c.id)).toEqual([null, null]);
+    await w.db.destroy();
+  });
 });
+

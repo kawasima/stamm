@@ -55,8 +55,12 @@ what it receives is all a webhook needs, and it owns its retries.
 - A stream behind stamm-bridge reconnects as often as the bridge's tokens expire
   (a minute by default). Nothing is lost, since each reconnect resumes from its
   last event.
-- A stream costs one query a second while it is open. That is fine for the clients
-  a team runs; many open streams would want one reader shared between them.
+- A stream costs one query a second while it is open, so one key may hold five open
+  at once (`eventsPerKey`); a sixth is refused with `429`. That is fine for the
+  clients a team runs; many open streams would want one reader shared between them.
+- The cursor counts everything recorded, what the caller may not read included, so
+  a follower can tell how much is being recorded and when, though not what or
+  where. Hiding that would mean a cursor per caller, kept by the server.
 - A browser's `EventSource` cannot send an `Authorization` header, and stamm-http
   sets no CORS headers: a browser client reads the stream with `fetch`, through a
   proxy that adds both.

@@ -17,7 +17,8 @@ export const IssueRelation = Resource.extend({
   issueId: Id,
   relatedIssueId: Id,
   relationType: IssueRelationType,
-  delay: z.number().int().optional(),
+  /** Days between one ending and the other starting, for precedes / follows: ten years either way at most. */
+  delay: z.number().int().min(-3650).max(3650).optional(),
 });
 
 export type IssueRelationType = z.infer<typeof IssueRelationType>;
