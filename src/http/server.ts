@@ -5,7 +5,7 @@ import { buildInstructions } from "../mcp/instructions.js";
 import type { Behaviors } from "../mcp/behaviors.js";
 import type { Ctx } from "../impl/ctx.js";
 import { UnauthorizedError } from "../impl/errors.js";
-import type { KeyScope } from "../schema/index.js";
+import { isRestricted, type KeyScope } from "../schema/index.js";
 import { authenticate, claimedKeyId, type AuthConfig } from "./auth.js";
 import { CallLimiter, FailureLimiter, RateLimitedError } from "./rate-limit.js";
 
@@ -178,7 +178,7 @@ export function createHttpServer(opts: HttpServerOptions): Server {
         // The request itself is one call; a batch is charged for the rest once read.
         limits?.calls.spend(keyId, 1, now());
 
-        const restricted = scope.readOnly === true || scope.projectIds !== undefined;
+        const restricted = isRestricted(scope);
         if (restricted && !opts.scopedBehaviors) {
           console.error("[stamm-http] a scoped key was presented but no scopedBehaviors is configured; refusing");
           return sendJson(res, 500, { error: "internal error" });

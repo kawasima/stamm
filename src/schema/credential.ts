@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { Id, Timestamp } from "./common.js";
+import { Permission } from "./user.js";
 
 // ============================================================
 // User credentials (per-user signing keys for JWT auth)
@@ -21,11 +22,19 @@ export const Jwk = z.record(z.unknown());
  * - `projectIds`: the key sees and touches only these projects. A project-limited
  *   key is never treated as a global admin, and may use only the tools whose
  *   `reach` is `project` (src/mcp/scope.ts).
+ * - `permissions`: of what its user's roles grant, the key may use only these.
+ *   A write no permission names (watching, reading one's notifications) stays
+ *   open. Such a key is never treated as a global admin either: the admin
+ *   bypass would grant every permission.
  */
 export const KeyScope = z.object({
   readOnly: z.boolean().optional(),
   projectIds: z.array(Id).min(1).optional(),
+  permissions: z.array(Permission).optional(),
 });
+
+/** Whether a scope narrows anything at all. */
+export const isRestricted = (scope: KeyScope): boolean => Object.values(scope).some((v) => v !== undefined && v !== false);
 
 /**
  * Public, safe-to-read credential metadata. Returned by listUserKeys. Carries

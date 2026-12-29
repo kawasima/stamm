@@ -219,3 +219,52 @@ describe("key scope — notifications and mentions", () => {
     await w.db.destroy();
   });
 });
+
+describe("key scope — permissions", () => {
+  const noDeletes: KeyScope = { permissions: ["issue.create", "issue.update", "comment.create"] };
+
+  it("grants only what both the user's role and the key name", async () => {
+    const w = await world();
+    const k = w.as(noDeletes);
+    await k.updateIssue({ actorId: w.alice.id, issueId: w.issueA.id, subject: "renamed" });
+    const comment = await k.createComment({ actorId: w.alice.id, issueId: w.issueA.id, body: "hi" });
+    // The role grants these; the key does not.
+    await expect(k.deleteIssue({ actorId: w.alice.id, issueId: w.issueA.id })).rejects.toBeInstanceOf(ForbiddenError);
+    await expect(k.createTimeEntry({ actorId: w.alice.id, projectId: w.a.id, userId: w.alice.id, activityId: "dev", hours: 1, spentOn: "2026-06-02" })).rejects.toBeInstanceOf(ForbiddenError);
+    // The key names it; the role does not grant it.
+    await expect(w.as({ permissions: ["comment.delete"] }).deleteComment({ actorId: w.alice.id, commentId: comment.id })).rejects.toBeInstanceOf(ForbiddenError);
+    expect((await w.full.getIssue({ actorId: w.alice.id, issueId: w.issueA.id }))?.subject).toBe("renamed");
+    await w.db.destroy();
+  });
+
+  it("with none listed writes nothing a permission names, and still lets its user watch", async () => {
+    const w = await world();
+    const k = w.as({ permissions: [] });
+    await expect(k.createIssue({ actorId: w.alice.id, projectId: w.a.id, ...w.base, subject: "x" })).rejects.toBeInstanceOf(ForbiddenError);
+    await expect(k.updateIssue({ actorId: w.alice.id, issueId: w.issueA.id, subject: "x" })).rejects.toBeInstanceOf(ForbiddenError);
+    await k.watchIssue({ actorId: w.alice.id, issueId: w.issueA.id });
+    await w.db.destroy();
+  });
+
+  it("makes no global admin of an admin, so it cannot issue itself a wider key", async () => {
+    const w = await world();
+    const k = w.as(noDeletes);
+    await expect(k.createProject({ actorId: w.admin.id, identifier: "ccc", name: "C" })).rejects.toBeInstanceOf(ForbiddenError);
+    await expect(k.issueUserKey({ actorId: w.admin.id, userId: w.admin.id })).rejects.toBeInstanceOf(ForbiddenError);
+    await expect(k.deleteIssue({ actorId: w.admin.id, issueId: w.issueA.id })).rejects.toThrow();
+    await w.db.destroy();
+  });
+
+  it("is stored as issued, and hides the writes past one project from the tool list", async () => {
+    const w = await world();
+    const issued = await w.full.issueUserKey({ actorId: w.admin.id, userId: w.alice.id, scope: noDeletes });
+    expect(issued.scope).toEqual(noDeletes);
+    await expect(w.full.issueUserKey({ actorId: w.admin.id, userId: w.alice.id, scope: { permissions: ["issue.burn"] } as never })).rejects.toThrow();
+    const client = await connect(w.as(noDeletes), { actorId: w.alice.id, scope: noDeletes } as never);
+    const tools = new Set((await client.listTools()).tools.map((t) => t.name));
+    expect(tools.has("issue_update")).toBe(true);
+    expect(tools.has("project_create")).toBe(false);
+    expect(tools.has("admin_create")).toBe(false);
+    await w.db.destroy();
+  });
+});

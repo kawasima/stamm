@@ -288,6 +288,14 @@ key reads the shared vocabulary (statuses, priorities, issue types), its project
 categories and custom fields, and the users who are members of its projects. The stdio
 transport takes the same scope from `STAMM_SCOPE` and is unscoped without it.
 
+`{ "permissions": ["issue.create", "issue.update", "comment.create"] }` lets the key use
+only those of its user's permissions (`stamm-key issue --allow issue.create --allow …`).
+An agent that reads text anyone can write, such as a mirrored public repository's issues,
+can be told what to do by that text; leaving `issue.delete` and `comment.delete` out of its
+key keeps what it is told within what can be undone. Writes no permission names, such as
+watching or reading one's notifications, stay open, and such a key never acts as a global
+admin ([ADR-0014](docs/adr/0014-a-key-names-the-permissions-it-may-use.md)).
+
 Sign a request token from an issued private JWK (using [jose](https://github.com/panva/jose)):
 
 ```js

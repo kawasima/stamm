@@ -20,6 +20,4 @@ export function parseScopeEnv(raw: string | undefined): KeyScope {
   return parsed.data;
 }
 
-export function isRestricted(scope: KeyScope): boolean {
-  return scope.readOnly === true || scope.projectIds !== undefined;
-}
+export { isRestricted } from "../schema/credential.js";

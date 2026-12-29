@@ -16,9 +16,10 @@ export function scopeAllowsProject(ctx: Ctx, projectId: string): boolean {
 }
 
 export async function isGlobalAdmin(ctx: Ctx, userId: string): Promise<boolean> {
-  // A project-limited key never acts as a global admin: the admin bypass would
-  // reach every project, which is exactly what the scope is there to prevent.
-  if (ctx.scope?.projectIds) return false;
+  // A key limited to some projects, or to some permissions, never acts as a global
+  // admin: the admin bypass would reach every project and grant every permission,
+  // which is exactly what the scope is there to prevent.
+  if (ctx.scope?.projectIds || ctx.scope?.permissions) return false;
   // The sync writes what happened elsewhere. Its actor says who did it there, not
   // who may do it here, so nothing here holds it back: no role, visibility or workflow.
   if (ctx.sync) return true;
@@ -110,6 +111,7 @@ export async function roleIdsOf(ctx: Ctx, projectId: string, userId: string): Pr
 export async function hasPermission(ctx: Ctx, projectId: string, userId: string, perm: Permission): Promise<boolean> {
   // A read-only key holds no write permission, whatever its user's roles are.
   if (ctx.scope?.readOnly) return false;
+  if (ctx.scope?.permissions && !ctx.scope.permissions.includes(perm)) return false;
   if (!scopeAllowsProject(ctx, projectId)) return false;
   if (await isGlobalAdmin(ctx, userId)) return true;
   const roles = await rolesOf(ctx, projectId, userId);

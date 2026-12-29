@@ -17,6 +17,8 @@ export function toolAllowed(scope: KeyScope | undefined, tool: { readOnly: boole
   if (!scope) return true;
   if (scope.readOnly && !tool.readOnly) return false;
   if (scope.projectIds && tool.reach !== "project") return false;
+  // Not an admin, such a key gets nothing from a write past one project.
+  if (scope.permissions && !tool.readOnly && tool.reach !== "project") return false;
   return true;
 }
 
@@ -32,6 +34,6 @@ const PROJECT_SCOPED_RESOURCES: ReadonlySet<string> = new Set([
 /** The resources an admin_* tool may serve under `scope`; none means the tool is not offered. */
 export function allowedResources(scope: KeyScope | undefined, readOnly: boolean, resources: string[]): string[] {
   if (!scope) return resources;
-  if ((scope.readOnly || scope.projectIds) && !readOnly) return [];
+  if ((scope.readOnly || scope.projectIds || scope.permissions) && !readOnly) return [];
   return scope.projectIds ? resources.filter((r) => PROJECT_SCOPED_RESOURCES.has(r)) : resources;
 }
